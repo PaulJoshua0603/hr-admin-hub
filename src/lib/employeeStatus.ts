@@ -1,4 +1,5 @@
-import type { COERequest, Employee } from "@/types";
+import type { COERequest, Employee, MilestoneNote } from "@/types";
+import { NOT_REGULARIZED } from "@/lib/milestoneNotes";
 
 /**
  * One definition of "who counts as what", shared by the Employees count cards, the
@@ -97,6 +98,28 @@ export function resignedCoeIndex(coeRequests: COERequest[]): Map<string, string>
       if (!existing || r.dateRequested < existing) index.set(key, r.dateRequested);
     });
   return index;
+}
+
+/** Filled into Resignation Reason when a Notice of Termination of Probationary is generated. */
+export const PROBATION_TERMINATION_REASON = "Termination of Probationary Employment";
+
+/** The 6th Month "Not Regularized" reason recorded under Milestones, or "". */
+export function sixthMonthNotRegularizedReason(e: Pick<Employee, "id">, notes: MilestoneNote[]): string {
+  const n = notes.find((m) => m.employeeId === e.id && m.milestoneType === "sixth");
+  return n?.note === NOT_REGULARIZED ? (n.reason || "").trim() : "";
+}
+
+/**
+ * Reason for a probationary termination: what was typed as the Reason for Resignation,
+ * otherwise the 6th Month notes (the Not Regularized reason, else the status itself).
+ */
+export function probationTerminationReason(e: Employee, notes: MilestoneNote[]): string {
+  const typed = (e.reasonForLeaving || "").trim();
+  if (typed && typed !== PROBATION_TERMINATION_REASON) return typed;
+  const fromSixth = sixthMonthNotRegularizedReason(e, notes);
+  if (fromSixth) return fromSixth;
+  const status = notes.find((m) => m.employeeId === e.id && m.milestoneType === "sixth")?.note || "";
+  return typed || status;
 }
 
 /** The reason shown against a reliever whose engagement has run its course. */

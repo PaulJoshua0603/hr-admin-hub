@@ -1,9 +1,15 @@
 import type { Metadata } from "next";
+import { Open_Sans, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import AppShell from "@/components/AppShell";
 import { AuthProvider } from "@/lib/authContext";
 import { NotificationProvider } from "@/lib/notificationContext";
 import { ThemeProvider } from "@/lib/themeContext";
+
+// Premium heading font for the highlighted section titles.
+// Open Sans for everything else in the app.
+const openSans = Open_Sans({ subsets: ["latin"], variable: "--font-open-sans" });
+const premium = Plus_Jakarta_Sans({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-premium" });
 
 export const metadata: Metadata = {
   title: "HR Admin Hub",
@@ -50,7 +56,7 @@ const SW_CLEANUP_SCRIPT = `
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased" suppressHydrationWarning>
+    <html lang="en" className={`h-full antialiased ${openSans.variable} ${premium.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: SW_CLEANUP_SCRIPT }} />

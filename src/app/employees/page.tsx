@@ -8,7 +8,6 @@ import { useSupabaseStore } from "@/lib/useSupabaseStore";
 import {
   addDaysISO,
   formatDate,
-  formatTime12,
   isOverdue,
   todayISO,
 } from "@/lib/dates";
@@ -34,10 +33,8 @@ import {
   getLackingRequirements,
   getMissingCriticalItems,
   type COERequest,
-  type CustomReportTable,
   type Employee,
   type ER2ReportRow,
-  type EventReportRow,
   type MilestoneNote,
   regularizationNewGross,
   REGULARIZATION_RAISE_REASON,
@@ -60,6 +57,7 @@ import {
   separationDate as separationDateOf,
   separationReason,
   hasLeft,
+  PROBATION_TERMINATION_REASON,
 } from "@/lib/employeeStatus";
 import { EmployeeRelieverTag, RelieverTag } from "@/components/RelieverTag";
 import {
@@ -1390,7 +1388,9 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
         .filter((e) =>
           !term
             ? true
-            : [e.name, e.position, e.department].some((v) => (v || "").toLowerCase().includes(term))
+            : [e.name, e.position, e.department, active.key === "resigned" ? separationReason(e, coeIndex) : ""].some(
+                (v) => (v || "").toLowerCase().includes(term)
+              )
         )
         .sort((a, b) => a.name.localeCompare(b.name))
     : [];
@@ -1470,15 +1470,26 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
                         {[e.position, e.department].filter(Boolean).join(" · ") || "—"}
                       </span>
                     </span>
+                    {active.key === "resigned" ? (
+                      // Last day, with the reason for leaving under it.
+                      <span className="flex max-w-[45%] shrink-0 flex-col items-end text-right">
+                        <span className="text-xs text-ink-muted">
+                          {e.lastDay ? `Last day ${formatDate(e.lastDay)}` : "Resigned"}
+                        </span>
+                        <span
+                          className={`truncate text-xs ${separationReason(e, coeIndex) ? "font-medium text-warn" : "text-ink-muted/60"}`}
+                          title={separationReason(e, coeIndex) || undefined}
+                        >
+                          {separationReason(e, coeIndex) ? `Reason: ${separationReason(e, coeIndex)}` : "No reason recorded"}
+                        </span>
+                      </span>
+                    ) : (
                     <span className="shrink-0 text-xs text-ink-muted">
-                      {active.key === "resigned"
-                        ? e.lastDay
-                          ? `Last day ${formatDate(e.lastDay)}`
-                          : "Resigned"
-                        : e.dateHired
+                      {e.dateHired
                           ? `${active.key === "newHires" ? "Onboarding" : "Hired"} ${formatDate(e.dateHired)}`
                           : "—"}
                     </span>
+                    )}
                   </Link>
                 ))}
               </div>
@@ -1742,8 +1753,30 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
     return milestoneNotes.find((m) => m.employeeId === employeeId && m.milestoneType === type)?.reason || "";
   }
 
+  function concernFor(employeeId: string): string {
+    return milestoneNotes.find((m) => m.employeeId === employeeId && m.milestoneType === "sixth")?.concern || "";
+  }
+
+  function setConcernFor(employeeId: string, value: string) {
+    const concern = value.trim();
+    if (concern === concernFor(employeeId)) return;
+    const existing = milestoneNotes.find((m) => m.employeeId === employeeId && m.milestoneType === "sixth");
+    if (existing) updateNote(existing.id, { concern });
+    else addNote({ id: `${employeeId}-sixth`, employeeId, milestoneType: "sixth", note: "", concern });
+    notify("6th Month's Concern saved", "updated");
+  }
+
   function setReasonFor(employeeId: string, type: MilestoneType, value: string) {
     const existing = milestoneNotes.find((m) => m.employeeId === employeeId && m.milestoneType === type);
+    // A probationary termination takes its Reason for Resignation from this note, so keep
+    // the two in step, unless a different reason was typed on the employee's page.
+    const emp = employees.find((e) => e.id === employeeId);
+    if (type === "sixth" && emp?.probationTermination) {
+      const current = (emp.reasonForLeaving || "").trim();
+      if (!current || current === PROBATION_TERMINATION_REASON || current === (existing?.reason || "").trim()) {
+        updateEmployee(emp.id, { reasonForLeaving: value.trim() || PROBATION_TERMINATION_REASON });
+      }
+    }
     if (existing) updateNote(existing.id, { reason: value });
     else addNote({ id: `${employeeId}-${type}`, employeeId, milestoneType: type, note: "", reason: value });
   }
@@ -2294,6 +2327,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
               "6th Month Date",
               "Notes",
               "Not Regularized Reason",
+              "6th Month's Concern",
             ]
           : isBirthday
             ? ["No.", "Employee Name", "Birthday"]
@@ -2387,6 +2421,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
             formatDate(r.date, "MMMM d, yyyy"),
             noteFor(r.id, "sixth"),
             noteFor(r.id, "sixth") === NOT_REGULARIZED ? reasonFor(r.id, "sixth") : "",
+            concernFor(r.id),
           ];
         }
         // 1 / 2 / 3 Years: No., name and the milestone date only.
@@ -2396,7 +2431,18 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
       function buildSheet(monthLabel: string, sheetName: string, sheetRows: FilterRow[]) {
         const ws = wb.addWorksheet(sheetName);
         ws.columns = columns.map((c) => ({
-          width: c === "No." ? 8 : c === "Employee Name" ? 32 : c.length < 16 ? 22 : c.length + 6,
+          width:
+            c === "No."
+              ? 8
+              : c === "Employee Name"
+                ? 32
+                : c === "6th Month's Concern"
+                  ? 45
+                  : c.length < 16
+                    ? 22
+                    : c.length + 6,
+          // Concerns can run to a few sentences, so they wrap inside the cell.
+          ...(c === "6th Month's Concern" ? { style: { alignment: { wrapText: true, vertical: "top" as const } } } : {}),
         }));
 
         const titleRow = ws.addRow([sheetTitle(monthLabel)]);
@@ -2911,8 +2957,8 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                 <div className="mt-2 overflow-x-auto rounded-lg border border-border">
                   <table className="w-full min-w-[820px] text-left text-sm">
                     <thead>
-                      <tr className="bg-background text-xs uppercase tracking-wide text-ink-muted">
-                        <th className="px-3 py-2">Employee Name</th>
+                      <tr className="bg-background text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        <th className="min-w-[170px] px-3 py-2.5">Employee Name</th>
                         <th className="px-3 py-2">Position</th>
                         <th className="px-3 py-2">Department</th>
                         {isMilestoneView && <th className="px-3 py-2">Team</th>}
@@ -2944,6 +2990,9 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                         )}
                         {milestoneType === "sixth" && isMilestoneView && (
                           <th className="px-3 py-2">Performance Evaluation</th>
+                        )}
+                        {milestoneType === "sixth" && isMilestoneView && (
+                          <th className="px-3 py-2">6th Month&apos;s Concern</th>
                         )}
                       </tr>
                     </thead>
@@ -2979,7 +3028,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                                   {r.milestoneKind ? MILESTONE_LABELS[r.milestoneKind] : "—"}
                                 </td>
                               )}
-                              <td className="px-3 py-2 text-ink-muted">
+                              <td className="whitespace-nowrap px-3 py-2 text-ink-muted">
                                 {formatDate(r.displayDate || r.date, "MMMM d, yyyy")}
                               </td>
                               {category === "newHires" && (
@@ -2992,21 +3041,24 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                               {milestoneType === "sixth" ? (
                                 // The 6th-month note tracks the evaluation workflow, so it's a
                                 // fixed set of statuses rather than free text.
-                                <div className="flex flex-col gap-1.5">
+                                <div className="flex w-[220px] flex-col gap-1.5">
                                   <StatusSelect
                                     value={noteFor(r.id, "sixth")}
                                     onChange={(v) => setNoteFor(r.id, "sixth", v)}
                                     options={sixthMonthNoteOptions(noteFor(r.id, "sixth"))}
                                     labels={sixthMonthNoteLabels(noteFor(r.id, "sixth"))}
                                     tone={milestoneNoteTone}
+                                    className="w-full"
                                   />
                                   {noteFor(r.id, "sixth") === NOT_REGULARIZED && (
-                                    <Input
-                                      key={`reason-${r.id}`}
+                                    // Grows with the text, so a long reason is never cut off.
+                                    <Textarea
+                                      key={`reason-${r.id}-${reasonFor(r.id, "sixth")}`}
+                                      rows={1}
                                       placeholder="Reason not regularized"
                                       defaultValue={reasonFor(r.id, "sixth")}
                                       onBlur={(e) => setReasonFor(r.id, "sixth", e.target.value)}
-                                      className="min-w-[200px] border-red-500/60 text-sm"
+                                      className="field-sizing-content min-h-9 w-full resize-none border-red-500/60 text-sm"
                                     />
                                   )}
                                 </div>
@@ -3019,6 +3071,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                                   options={thirdMonthNoteOptions(noteFor(r.id, "third"))}
                                   labels={thirdMonthNoteLabels(noteFor(r.id, "third"))}
                                   tone={milestoneNoteTone}
+                                  className="w-[200px]"
                                 />
                               ) : (
                                 <Input
@@ -3142,6 +3195,19 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                               </Button>
                             </td>
                           )}
+                          {milestoneType === "sixth" && isMilestoneView && (
+                            <td className="px-3 py-2">
+                              {/* Saved when the box loses focus; edit any time to update it. */}
+                              <Textarea
+                                key={`concern-${r.id}-${concernFor(r.id)}`}
+                                rows={2}
+                                placeholder="Notes from the discussion with the employee"
+                                defaultValue={concernFor(r.id)}
+                                onBlur={(e) => setConcernFor(r.id, e.target.value)}
+                                className="field-sizing-content min-h-16 w-[280px] resize-none text-sm"
+                              />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -3219,8 +3285,6 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
   );
   const { update: updateEmployee } = useSupabaseStore<Employee>("hr_employees", []);
   const { items: er2Rows } = useSupabaseStore<ER2ReportRow>("hr_report_er2", []);
-  const { items: eventRows } = useSupabaseStore<EventReportRow>("hr_report_events", []);
-  const { items: customTables } = useSupabaseStore<CustomReportTable>("hr_report_custom_tables", []);
   const [expanded, setExpanded] = useState(false);
   const today = new Date();
   const [preset, setPreset] = useState<TimeframePreset>("month");
@@ -3291,6 +3355,16 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
     .filter((r) => inRange(r.dateRequested, startDate, endDate))
     .sort((a, b) => (a.dateRequested < b.dateRequested ? 1 : -1));
 
+  // Termination of Probationary: the notice date or the termination date falls in the range.
+  const terminated = employees
+    .filter(
+      (e) =>
+        e.probationTermination &&
+        (inRange(e.probationTermination.noticeDate, startDate, endDate) ||
+          inRange(e.probationTermination.effectiveDate, startDate, endDate))
+    )
+    .sort((a, b) => (a.probationTermination!.noticeDate < b.probationTermination!.noticeDate ? 1 : -1));
+
   function exportFileName(): string {
     const monday = new Date(startDate);
     const friday = new Date(endDate);
@@ -3344,6 +3418,7 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
       coverageRow.getCell(1).font = { bold: true, size: 12 };
       ws.addRow([`Total COE with Purpose: ${withPurpose.length}`]);
       ws.addRow([`Total COE for Resigned: ${resigned.length}`]);
+      ws.addRow([`Total Termination of Probationary: ${terminated.length}`]);
       ws.addRow([]);
 
       function appendTable(title: string, rows: COERequest[]) {
@@ -3372,6 +3447,29 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
       appendTable("COE with Purpose", withPurpose);
       appendTable("COE for Resigned", resigned);
 
+      {
+        const titleRow = ws.addRow(["Termination of Probationary"]);
+        titleRow.getCell(1).font = { bold: true, color: { argb: "FF0A2E2A" } };
+        titleRow.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE4F0EE" } };
+        const headerRow = ws.addRow(["Employee Name", "Position", "Department", "Email Address", "Hired/Onboarding Date", "Notice Date", "Termination Date"]);
+        headerRow.eachCell((cell) => {
+          cell.font = { bold: true, color: { argb: "FFFFFFFF" } };
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E5E56" } };
+        });
+        terminated.forEach((e) =>
+          ws.addRow([
+            e.name,
+            e.position || "",
+            e.department || "",
+            e.realcognitaEmail || "",
+            e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "—",
+            formatDate(e.probationTermination!.noticeDate, "MMMM d, yyyy"),
+            formatDate(e.probationTermination!.effectiveDate, "MMMM d, yyyy"),
+          ])
+        );
+        ws.addRow([]);
+      }
+
       function appendReportTablesToWorkbook(wbInner: InstanceType<typeof ExcelJS.Workbook>) {
         if (er2Rows.length > 0) {
           const s = wbInner.addWorksheet("ER2 Form for PhilHealth");
@@ -3387,39 +3485,7 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
             s.addRow([r.employeeName, r.position, r.department, formatDate(r.dateCreated, "MMMM d, yyyy")])
           );
         }
-        if (eventRows.length > 0) {
-          const s = wbInner.addWorksheet("Events Attended");
-          s.columns = [{ width: 28 }, { width: 18 }, { width: 14 }, { width: 14 }, { width: 26 }];
-          const t = s.addRow(["Events Attended Report"]);
-          t.getCell(1).font = { bold: true, size: 12 };
-          const h = s.addRow(["Event Name", "Date", "Start Time", "End Time", "Location"]);
-          h.eachCell((c) => {
-            c.font = { bold: true, color: { argb: "FFFFFFFF" } };
-            c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E5E56" } };
-          });
-          eventRows.forEach((r) =>
-            s.addRow([
-              r.eventName,
-              formatDate(r.date, "MMMM d, yyyy"),
-              formatTime12(r.time),
-              formatTime12(r.endTime || ""),
-              r.location,
-            ])
-          );
-        }
-        customTables.forEach((ct) => {
-          if (ct.rows.length === 0) return;
-          const s = wbInner.addWorksheet(ct.title.slice(0, 31) || "Custom Table");
-          s.columns = ct.columns.map(() => ({ width: 22 }));
-          const t = s.addRow([ct.title]);
-          t.getCell(1).font = { bold: true, size: 12 };
-          const h = s.addRow(ct.columns);
-          h.eachCell((c) => {
-            c.font = { bold: true, color: { argb: "FFFFFFFF" } };
-            c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E5E56" } };
-          });
-          ct.rows.forEach((row) => s.addRow(ct.columns.map((col) => row[col] || "")));
-        });
+        // Events Attended and custom tables were removed from Reports, so they no longer export.
       }
 
       appendReportTablesToWorkbook(wb);
@@ -3706,6 +3772,57 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
               </div>
             );
           })}
+
+          <div className="mt-4">
+            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              Termination of Probationary
+            </p>
+            <p className="mb-2 text-sm font-medium text-ink">Total Employees: {terminated.length}</p>
+            {terminated.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-ink-muted">
+                No records in this date range.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full min-w-[900px] text-left text-sm">
+                  <thead>
+                    <tr className="bg-background text-xs uppercase tracking-wide text-ink-muted">
+                      <th className="px-3 py-2">Employee Name</th>
+                      <th className="px-3 py-2">Position</th>
+                      <th className="px-3 py-2">Department</th>
+                      <th className="px-3 py-2">Email Address</th>
+                      <th className="px-3 py-2">Hired/Onboarding Date</th>
+                      <th className="px-3 py-2">Notice Date</th>
+                      <th className="px-3 py-2">Termination Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {terminated.map((e) => (
+                      <tr key={e.id} className="border-t border-border">
+                        <td className="px-3 py-2 text-ink">
+                          <Link href={`/employees/${e.id}`} className="hover:text-accent">
+                            {e.name}
+                          </Link>
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted">{e.position || "—"}</td>
+                        <td className="px-3 py-2 text-ink-muted">{e.department || "—"}</td>
+                        <td className="px-3 py-2 text-ink-muted">{e.realcognitaEmail || "—"}</td>
+                        <td className="px-3 py-2 text-ink-muted">
+                          {e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "—"}
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted">
+                          {formatDate(e.probationTermination!.noticeDate, "MMMM d, yyyy")}
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted">
+                          {formatDate(e.probationTermination!.effectiveDate, "MMMM d, yyyy")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </Card>
       )}
     </div>

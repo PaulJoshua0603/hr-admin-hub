@@ -16,7 +16,18 @@ import {
 } from "@/lib/groceryPackage";
 import { TeamPicker } from "../GroceryPackage";
 import { ProfilePhoto } from "@/components/ProfilePhoto";
-import { hasLeft, resignedCoeIndex, separationDate as separationDateOf } from "@/lib/employeeStatus";
+import { LateralTransferSection } from "./LateralTransferSection";
+import { UPPER_HEADS_KEY, type TeamUpperHeads, upperHeadsMap, upperHeadsOf } from "@/lib/orgHeads";
+import {
+  classifyEmployee,
+  hasLeft,
+  PROBATION_TERMINATION_REASON,
+  probationTerminationReason,
+  sixthMonthNotRegularizedReason,
+  resignedCoeIndex,
+  separationDate as separationDateOf,
+} from "@/lib/employeeStatus";
+import { dayISO } from "@/lib/dateRanges";
 import { useNotifications } from "@/lib/notificationContext";
 import { addDaysISO, addMonthsISO, daysSince, formatDate, isOverdue, nextMondayISO, todayISO } from "@/lib/dates";
 import {
@@ -27,13 +38,14 @@ import {
   exportRequirementsListDocx,
   exportCOEWithPurposeDocx,
   exportCOEResignedDocx,
+  exportProbationTerminationDocx,
   exportRegularizationWithIncreaseDocx,
   exportRegularizationNoIncreaseDocx,
   listEmployeeCOEFiles,
   downloadEmployeeCOEFile,
   deleteEmployeeCOEFile,
 } from "@/lib/docExport";
-import { Button, Card, Checkbox, FieldGroup, FileButton, Input, Pill, SectionHeading, StatusSelect, Textarea } from "@/components/ui";
+import { BoxTitle, Button, Card, Checkbox, FieldGroup, FileButton, Input, Pill, SectionHeading, StatusSelect, Textarea } from "@/components/ui";
 import {
   EMPLOYMENT_MILESTONE_MONTHS,
   EMPLOYMENT_MILESTONE_LABELS,
@@ -66,6 +78,7 @@ import {
   withNotesTaskListAdditions,
   DEFAULT_WORK_LOCATION,
   type SalaryChange,
+  type MilestoneNote,
 } from "@/types";
 
 const LAST_PAY_DAYS_AFTER_LAST_DAY = 35;
@@ -82,6 +95,48 @@ function requirementTone(
   return "neutral";
 }
 
+/** Active / Resigned / Upcoming New Hire, from the same rules the Employees counts use. */
+function EmploymentStatusBadge({ employee, coeRequests }: { employee: Employee; coeRequests: COERequest[] }) {
+  const coeIndex = resignedCoeIndex(coeRequests);
+  const status = classifyEmployee(employee, coeIndex);
+  const lastDay = separationDateOf(employee, coeIndex);
+  const { label, detail, colors, dot } =
+    status === "resigned"
+      ? {
+          label: "Resigned",
+          detail: lastDay ? `Last day ${formatDate(lastDay, "MMMM d, yyyy")}` : "",
+          colors: "border-warn/30 bg-warn-soft text-warn",
+          dot: "bg-warn",
+        }
+      : status === "newHire"
+        ? {
+            label: "Upcoming New Hire",
+            detail: employee.dateHired ? `Starts ${formatDate(employee.dateHired, "MMMM d, yyyy")}` : "",
+            colors: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+            dot: "bg-amber-500",
+          }
+        : {
+            label: "Active",
+            // A Last Day still ahead keeps them active until it arrives.
+            detail: employee.lastDay ? `Last day ${formatDate(employee.lastDay, "MMMM d, yyyy")}` : "",
+            colors: "border-success/30 bg-success-soft text-success",
+            dot: "bg-success",
+          };
+  return (
+    <span
+      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${colors}`}
+    >
+      <span className={`h-2 w-2 rounded-full ${dot}`} />
+      {label}
+      {detail && <span className="font-normal opacity-80">· {detail}</span>}
+    </span>
+  );
+}
+
+/** Onboarding Next Steps tiles: the label wraps inside the box instead of spilling out. */
+const NEXT_STEP_BUTTON =
+  "w-full min-w-0 h-auto! min-h-12 whitespace-normal! rounded-xl! border-border bg-background px-4! py-3 text-center leading-snug text-ink shadow-sm hover:border-accent/60 hover:bg-accent-soft hover:text-accent";
+
 export default function EmployeeDetailPage({
   params,
 }: {
@@ -95,6 +150,10 @@ export default function EmployeeDetailPage({
   const { items: tasks, add: addTask } = useSupabaseStore<Task>("hr_tasks", []);
   const { items: coeRequests, add: addCoeRequest, update: updateCoeRequest, remove: removeCoeRequest } =
     useSupabaseStore<COERequest>("hr_coe_requests", []);
+  // 6th Month notes from Milestones: the Not Regularized reason feeds the termination reason.
+  const { items: milestoneNotes } = useSupabaseStore<MilestoneNote>("hr_milestone_notes", []);
+  // Upper Head Management per team (Org Chart), shown read-only on the profile.
+  const { items: savedUpperHeads } = useSupabaseStore<TeamUpperHeads>(UPPER_HEADS_KEY, []);
   const employee = employees.find((e) => e.id === id);
   // The client comes from the team (Grocery Package → Set Team → Client), so everyone on a
   // team shows the same one; only someone whose department has no team keeps their own.
@@ -151,6 +210,7 @@ export default function EmployeeDetailPage({
     dateRequested: todayISO().slice(0, 10),
     separationDate: "",
   });
+  const [terminationForm, setTerminationForm] = useState({ noticeDate: "", effectiveDate: "" });
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
   const [newCategoryTitle, setNewCategoryTitle] = useState("");
@@ -264,6 +324,43 @@ export default function EmployeeDetailPage({
     notify(`COE for Resigned generated for "${employee!.name}"`, "created");
     setResignedForm({ dateRequested: todayISO().slice(0, 10), separationDate: "" });
     refreshCoeFiles();
+  }
+
+  const terminationNoticeDay =
+    terminationForm.noticeDate || employee?.probationTermination?.noticeDate.slice(0, 10) || dayISO(new Date());
+  const terminationEffectiveDay =
+    terminationForm.effectiveDate || employee?.probationTermination?.effectiveDate.slice(0, 10) || "";
+
+  async function generateProbationTermination() {
+    if (!employee) return;
+    if (!terminationEffectiveDay) {
+      notify("Select the Termination Date first.", "warn");
+      return;
+    }
+    const noticeDate = `${terminationNoticeDay}T00:00:00.000Z`;
+    const effectiveDate = `${terminationEffectiveDay}T00:00:00.000Z`;
+    update(employee.id, {
+      probationTermination: { noticeDate, effectiveDate, generatedAt: new Date().toISOString() },
+      lastDay: effectiveDate,
+      resignedStatus: "resigned",
+      reasonForLeaving: probationTerminationReason(employee, milestoneNotes) || PROBATION_TERMINATION_REASON,
+    });
+    await exportProbationTerminationDocx(employee, noticeDate, effectiveDate);
+    notify(`Notice of Termination of Probationary generated for "${employee.name}"`, "created");
+    setTerminationForm({ noticeDate: "", effectiveDate: "" });
+    refreshCoeFiles();
+  }
+
+  /** Undo: drop the record, and the Last Day / reason it filled in if they are unchanged. */
+  function clearProbationTermination() {
+    const t = employee?.probationTermination;
+    if (!employee || !t) return;
+    update(employee.id, {
+      probationTermination: undefined,
+      ...(employee.lastDay === t.effectiveDate ? { lastDay: undefined, resignedStatus: "active" as const } : {}),
+      ...(employee.reasonForLeaving === PROBATION_TERMINATION_REASON ? { reasonForLeaving: undefined } : {}),
+    });
+    notify(`Termination of Probationary removed for "${employee.name}"`, "updated");
   }
 
   if (!hydrated) return null;
@@ -646,13 +743,19 @@ export default function EmployeeDetailPage({
     });
   }
 
-  const milestones = employee.dateHired && !hasLeft(employee)
-    ? (Object.keys(EMPLOYMENT_MILESTONE_LABELS) as EmploymentMilestoneKey[]).map((key) => ({
-        key,
-        label: EMPLOYMENT_MILESTONE_LABELS[key],
-        date: addMonthsISO(employee.dateHired!, EMPLOYMENT_MILESTONE_MONTHS[key]),
-      }))
-    : [];
+  const milestones: { key: EmploymentMilestoneKey | "twoYears" | "threeYears"; label: string; date: string }[] =
+    employee.dateHired && !hasLeft(employee)
+      ? [
+          ...(Object.keys(EMPLOYMENT_MILESTONE_LABELS) as EmploymentMilestoneKey[]).map((key) => ({
+            key,
+            label: EMPLOYMENT_MILESTONE_LABELS[key],
+            date: addMonthsISO(employee.dateHired!, EMPLOYMENT_MILESTONE_MONTHS[key]),
+          })),
+          // Shown here for reference; they don't add Dashboard reminders.
+          { key: "twoYears" as const, label: "2-Year Anniversary", date: addMonthsISO(employee.dateHired, 24) },
+          { key: "threeYears" as const, label: "3-Year Anniversary", date: addMonthsISO(employee.dateHired, 36) },
+        ]
+      : [];
 
   const completeCount = Object.values(employee.requirements).filter(
     (s) => s === "complete"
@@ -672,7 +775,7 @@ export default function EmployeeDetailPage({
     : null;
 
   return (
-    <div className="max-w-[1800px]">
+    <div className="w-full min-w-0">
       <Link
         href="/employees"
         className="group mb-5 inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 py-1.5 text-sm font-medium text-ink-muted shadow-sm transition-all duration-200 hover:-translate-x-0.5 hover:border-accent/40 hover:bg-accent-soft hover:text-accent hover:shadow-md"
@@ -683,6 +786,8 @@ export default function EmployeeDetailPage({
 
       <SectionHeading
         title={employee.name}
+        titleClassName="font-premium text-3xl font-bold tracking-tight"
+        badge={<EmploymentStatusBadge employee={employee} coeRequests={coeRequests} />}
         subtitle={
           [
             employee.position,
@@ -724,17 +829,10 @@ export default function EmployeeDetailPage({
       />
 
       <Card className="mb-6">
-        <div className="flex items-start justify-between gap-4">
+        {/* Photo beside the heading and name fields, so it doesn't leave an empty band above them. */}
+        <div className="flex flex-col-reverse gap-4 sm:flex-row sm:items-start">
+          <div className="min-w-0 flex-1">
           <h2 className="font-display text-lg text-ink">Employee details</h2>
-          <ProfilePhoto
-            path={employee.photoPath}
-            name={employee.name}
-            employeeId={employee.id}
-            editable={isEditing}
-            onChange={(photoPath) => update(employee.id, { photoPath })}
-            onError={(message) => notify(message, "warn")}
-          />
-        </div>
         {/* The full middle name lives here, not in the display name — the ER2 form prints
             "BAYANI, HAZEL ENTERIA" from these three, and can only print an initial for a
             record that has none of them. */}
@@ -761,6 +859,18 @@ export default function EmployeeDetailPage({
               onChange={(e) => update(employee.id, { middleName: e.target.value })}
             />
           </FieldGroup>
+        </div>
+          </div>
+          <div className="flex justify-center sm:block sm:shrink-0">
+            <ProfilePhoto
+              path={employee.photoPath}
+              name={employee.name}
+              employeeId={employee.id}
+              editable={isEditing}
+              onChange={(photoPath) => update(employee.id, { photoPath })}
+              onError={(message) => notify(message, "warn")}
+            />
+          </div>
         </div>
         {/* Everything captured by Add Employee, editable here — position and department
             used to be changeable only from the status row in the list. */}
@@ -1088,7 +1198,7 @@ export default function EmployeeDetailPage({
         <h2 className="font-display text-lg text-ink">Compensation</h2>
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FieldGroup label="Basic Salary">
-            <div className="relative">
+            <div className="relative w-full">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                 ₱
               </span>
@@ -1103,7 +1213,7 @@ export default function EmployeeDetailPage({
             </div>
           </FieldGroup>
           <FieldGroup label="Total Monthly Gross Compensation Income">
-            <div className="relative">
+            <div className="relative w-full">
               <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-ink-muted">
                 ₱
               </span>
@@ -1221,6 +1331,16 @@ export default function EmployeeDetailPage({
               disabled={!isEditing}
               onChange={(e) => update(employee.id, { immediateSupervisor: e.target.value })}
             />
+          </FieldGroup>
+          <FieldGroup label="Upper Head Management">
+            <div className="flex w-full flex-col gap-1">
+              <Input
+                value={upperHeadsOf(employee, upperHeadsMap(savedUpperHeads)).join(", ") || "Lucia Bury (Top Management)"}
+                disabled
+                title="Set per team on the Org Chart page"
+              />
+              <span className="text-[11px] text-ink-muted">From the team · edit on the Org Chart page</span>
+            </div>
           </FieldGroup>
           <FieldGroup label="Cost Center">
             <Input
@@ -1491,7 +1611,7 @@ export default function EmployeeDetailPage({
         </Card>
 
         <Card>
-          <h2 className="font-display text-lg text-ink">Employment milestones</h2>
+          <h2 className="font-premium text-lg font-bold text-ink">Employment Milestones</h2>
           <p className="mt-1 text-xs text-ink-muted">
             {employee.lastDay && hasLeft(employee)
               ? "Milestone tracking is hidden — a COE for Resigned has been generated for this employee."
@@ -1501,60 +1621,85 @@ export default function EmployeeDetailPage({
           </p>
 
           {milestones.length > 0 && (
-            <ul className="mt-4 flex flex-col gap-2">
-              {milestones.map((m) => (
-                <li
-                  key={m.key}
-                  className="flex flex-col gap-2 rounded-md bg-background px-3 py-2 text-sm sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="flex items-center justify-between gap-3 sm:justify-start">
-                    <span className="text-ink">{m.label}</span>
-                    <span className="text-ink-muted">{formatDate(m.date)}</span>
-                  </div>
-                  {m.key === "sixthMonth" && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {/* The percentage sits with the button that spends it: the letter
-                          cannot be written without it, and this is where it is written. */}
-                      <label className="flex items-center gap-2 whitespace-nowrap text-xs text-ink-muted">
-                        Increase
-                        <span className="relative">
-                          <Input
-                            type="text"
-                            inputMode="decimal"
-                            className="w-20 pr-6 text-sm"
-                            placeholder="17"
-                            value={employee.regularizationIncreasePercent || ""}
-                            disabled={!isEditing}
-                            title={
-                              isEditing
-                                ? "The regularization increase promised by the contract"
-                                : "Use Edit above to set the contractual increase"
-                            }
-                            onChange={(e) =>
-                              update(employee.id, { regularizationIncreasePercent: e.target.value })
-                            }
-                          />
-                          <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
-                            %
-                          </span>
+            <ul className="mt-4 flex flex-col gap-3">
+              {milestones.map((m) => {
+                const reached = m.date.slice(0, 10) <= dayISO(new Date());
+                return (
+                  <li
+                    key={m.key}
+                    className={`rounded-xl border bg-background p-4 shadow-sm transition-colors ${
+                      reached ? "border-border" : "border-accent/30"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${
+                            reached ? "bg-success ring-success/15" : "bg-accent ring-accent/15"
+                          }`}
+                        />
+                        <span className="font-premium text-[15px] font-semibold text-ink">{m.label}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="whitespace-nowrap rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-ink">
+                          {formatDate(m.date, "MMMM d, yyyy")}
                         </span>
-                      </label>
-                      <Button
-                        variant="ghost"
-                        onClick={() => exportRegularizationWithIncreaseDocx(employee)}
-                      >
-                        Regularization W/Increase
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        onClick={() => exportRegularizationNoIncreaseDocx(employee)}
-                      >
-                        Regularization No Increase
-                      </Button>
+                        <span
+                          className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            reached ? "bg-success-soft text-success" : "bg-accent-soft text-accent"
+                          }`}
+                        >
+                          {reached ? "Completed" : "Upcoming"}
+                        </span>
+                      </div>
                     </div>
-                  )}
-                </li>
-              ))}
+                    {m.key === "sixthMonth" && (
+                      // The percentage sits with the button that spends it: the letter
+                      // cannot be written without it, and this is where it is written.
+                      <div className="mt-4 grid grid-cols-1 items-end gap-3 border-t border-border pt-4 sm:grid-cols-[auto_1fr_1fr]">
+                        <label className="flex flex-col gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Increase
+                          <span className="relative">
+                            <Input
+                              type="text"
+                              inputMode="decimal"
+                              className="w-full pr-7 text-sm sm:w-24"
+                              placeholder="17"
+                              value={employee.regularizationIncreasePercent || ""}
+                              disabled={!isEditing}
+                              title={
+                                isEditing
+                                  ? "The regularization increase promised by the contract"
+                                  : "Use Edit above to set the contractual increase"
+                              }
+                              onChange={(e) =>
+                                update(employee.id, { regularizationIncreasePercent: e.target.value })
+                              }
+                            />
+                            <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-ink-muted">
+                              %
+                            </span>
+                          </span>
+                        </label>
+                        <Button
+                          variant="ghost"
+                          className={NEXT_STEP_BUTTON}
+                          onClick={() => exportRegularizationWithIncreaseDocx(employee)}
+                        >
+                          Regularization W/Increase
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          className={NEXT_STEP_BUTTON}
+                          onClick={() => exportRegularizationNoIncreaseDocx(employee)}
+                        >
+                          Regularization No Increase
+                        </Button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
 
@@ -1571,6 +1716,14 @@ export default function EmployeeDetailPage({
               Set the onboarding date above to auto-calculate milestones.
             </p>
           )}
+
+          <LateralTransferSection
+            employee={employee}
+            departments={[...new Set(employees.map((e) => (e.department || "").trim()).filter(Boolean))].sort()}
+            isEditing={isEditing}
+            update={update}
+            notify={notify}
+          />
 
           <div className="mt-4 border-t border-border pt-4">
             <h3 className="text-sm font-semibold text-ink">Generated COE Files</h3>
@@ -1612,8 +1765,7 @@ export default function EmployeeDetailPage({
             <h3 className="font-display text-sm text-ink">Offboarding — Certificate of Employment (COE) Tracking</h3>
 
             <div className="mt-3 rounded-md border border-border p-3">
-              <p className="text-sm font-medium text-ink">COE with Purpose</p>
-              <p className="text-xs text-ink-muted">For employees still actively employed.</p>
+              <BoxTitle title="COE with Purpose" subtitle="For employees still actively employed." />
               <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Input
                   placeholder="Purpose (e.g. Bank loan)"
@@ -1661,10 +1813,11 @@ export default function EmployeeDetailPage({
             </div>
 
             <div className="mt-3 rounded-md border border-border p-3">
-              <p className="text-sm font-medium text-ink">COE for Resigned</p>
-              <p className="text-xs text-ink-muted">
-                Generating this sets the employee&apos;s Last Day and hides milestone tracking.
-              </p>
+              <BoxTitle
+                title="COE for Resigned"
+                tone="warn"
+                subtitle="Generating this sets the employee's Last Day and hides milestone tracking."
+              />
               <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1 text-xs text-ink-muted">
                   Date requested
@@ -1721,6 +1874,80 @@ export default function EmployeeDetailPage({
               <Button className="mt-2" variant="danger" disabled={!isEditing} onClick={generateCOEResigned}>
                 Generate & Log COE
               </Button>
+            </div>
+
+            <div className="mt-3 rounded-md border border-border p-3">
+              <BoxTitle
+                title="Termination of Probationary"
+                tone="warn"
+                subtitle="Generates the Notice of Termination of Probationary Employment (Word). The termination date becomes the employee's Last Day."
+              />
+              <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  Notice Date
+                  <Input
+                    type="date"
+                    value={terminationNoticeDay}
+                    disabled={!isEditing}
+                    onChange={(e) => setTerminationForm((f) => ({ ...f, noticeDate: e.target.value }))}
+                  />
+                  {terminationNoticeDay && (
+                    <span className="text-[11px] text-ink-muted">
+                      {formatDate(`${terminationNoticeDay}T00:00:00.000Z`, "MMMM d, yyyy")}
+                    </span>
+                  )}
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  Termination Date (end effective)
+                  <Input
+                    type="date"
+                    value={terminationEffectiveDay}
+                    disabled={!isEditing}
+                    onChange={(e) => setTerminationForm((f) => ({ ...f, effectiveDate: e.target.value }))}
+                  />
+                  {terminationEffectiveDay && (
+                    <span className="text-[11px] text-ink-muted">
+                      {formatDate(`${terminationEffectiveDay}T00:00:00.000Z`, "MMMM d, yyyy")}
+                    </span>
+                  )}
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
+                  Reason for Resignation
+                  <Textarea
+                    rows={2}
+                    placeholder={
+                      sixthMonthNotRegularizedReason(employee, milestoneNotes)
+                        ? `From 6th Month notes: ${sixthMonthNotRegularizedReason(employee, milestoneNotes)}`
+                        : "e.g. Did not meet the standards for regularization"
+                    }
+                    value={employee.reasonForLeaving || ""}
+                    disabled={!isEditing}
+                    onChange={(e) => update(employee.id, { reasonForLeaving: e.target.value })}
+                  />
+                  <span className="text-[11px] text-ink-muted">
+                    Left empty, the reason comes from Milestones → 6th Month → Notes.
+                  </span>
+                </label>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <Button variant="danger" disabled={!isEditing} onClick={generateProbationTermination}>
+                  Generate Notice (Word)
+                </Button>
+                {employee.probationTermination && (
+                  <>
+                    <span className="text-xs text-ink-muted">
+                      Generated {formatDate(employee.probationTermination.generatedAt, "MMMM d, yyyy")}
+                    </span>
+                    <button
+                      disabled={!isEditing}
+                      onClick={clearProbationTermination}
+                      className="text-xs text-ink-muted hover:text-warn disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
 
             <EmployeeCOERequestsList
@@ -1781,17 +2008,17 @@ export default function EmployeeDetailPage({
           {/* Four equal columns rather than three, so the set fills one tidy row instead of
               leaving an orphan on a second line. Buttons wrap their label and grow in height
               rather than stretching their column, which is what made the widths uneven. */}
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               onClick={() => exportRequirementsListDocx(employee)}
             >
               Employee 201 Checklist (Word)
             </Button>
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               title="The name label for the white long folder — SURNAME, FIRST M. in Arial Bold 28"
               onClick={async () => {
                 const bytes = await buildEmployeeNamePdf(employee);
@@ -1811,14 +2038,14 @@ export default function EmployeeDetailPage({
             </Button>
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               onClick={() => exportEndorsementLetterDocx(employee)}
             >
               BDO Endorsement Letter (Word)
             </Button>
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               disabled={!employee.isReliever || buildingContract}
               title={
                 employee.isReliever
@@ -1872,14 +2099,14 @@ export default function EmployeeDetailPage({
             </Button>
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               onClick={() => exportContractOfEmploymentDocx(employee)}
             >
               Contract of Employment (Word)
             </Button>
             <Button
               variant="ghost"
-              className="w-full min-w-0 justify-center whitespace-normal text-center leading-snug h-auto py-2"
+              className={NEXT_STEP_BUTTON}
               title="Printable slip with Full Name, Position, Department, Client, Immediate Supervisor, Applicant Type and Hired/Onboarding Date, to cut out"
               onClick={() =>
                 exportEmployeeInfoSlipDocx(employee, { client: (employee.client || "").trim() || teamClient })

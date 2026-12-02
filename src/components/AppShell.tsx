@@ -16,6 +16,7 @@ import {
   EmployeesIcon,
   LogoutIcon,
   ReportsIcon,
+  OrgChartIcon,
   BackupIcon,
 } from "@/components/icons";
 
@@ -103,6 +104,7 @@ function OfflineBanner() {
 const NAV = [
   { href: "/employees", label: "Employees", icon: EmployeesIcon },
   { href: "/reports", label: "Reports", icon: ReportsIcon },
+  { href: "/org-chart", label: "Org Chart", icon: OrgChartIcon },
   { href: "/backup", label: "Backup", icon: BackupIcon },
 ];
 

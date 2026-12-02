@@ -12,6 +12,9 @@ import {
   regularizationIncrease,
 } from "@/types";
 import { formatDate } from "./dates";
+import { properCase } from "./textCase";
+export { properCase };
+import { employeeNameParts } from "./employeeNamePdf";
 import { applyLetterheadToDocx, withLetterhead } from "./letterhead";
 import { supabase, supabaseReady } from "./supabaseClient";
 
@@ -1046,6 +1049,230 @@ export async function exportEndorsementLetterDocx(employee: Employee) {
 
   const blob = await withLetterhead(await Packer.toBlob(doc));
   saveBlob(blob, `${employee.name} Endorsement Letter.docx`);
+}
+
+/** "Hazel E. Bayani" for the notice: given name(s), middle initial, surname. */
+export function probationNoticeName(employee: Employee): { full: string; first: string; fileName: string } {
+  const { surname, first, middleInitial } = employeeNameParts(employee);
+  const full = [first, middleInitial, surname].filter(Boolean).join(" ") || employee.name;
+  const fileName = [first, surname].filter(Boolean).join(" ") || employee.name;
+  return { full, first: first || full, fileName };
+}
+
+/**
+ * Notice of Termination of Probationary Employment, laid out like the HR template: the
+ * TO / FROM / DATE / RE block over a rule, the letter, then Prepared / Verified / Noted /
+ * Received by. Only the name and the two dates change; everything else is fixed text.
+ */
+export async function exportProbationTerminationDocx(
+  employee: Employee,
+  noticeDate: string,
+  effectiveDate: string
+) {
+  const { Document, Packer, Paragraph, TextRun, AlignmentType, BorderStyle, TabStopType } = await import("docx");
+  const FONT = "Arial";
+  const SIZE = 22; // 11pt
+  // Names are often saved in capitals; the letter writes them "Paul Joshua D. Carreon".
+  const names = probationNoticeName(employee);
+  const full = properCase(names.full);
+  const first = properCase(names.first);
+  const fileName = properCase(names.fileName);
+  const LINE = 276; // 1.15 line spacing
+  const noticeText = formatDate(noticeDate, "MMMM dd, yyyy").toUpperCase();
+  const effectiveText = formatDate(effectiveDate, "MMMM d, yyyy");
+
+  const run = (text: string, bold = false) => new TextRun({ text, bold, font: FONT, size: SIZE });
+  const TAB = 1440;
+  const headerLine = (label: string, value: string, last = false) =>
+    new Paragraph({
+      tabStops: [{ type: TabStopType.LEFT, position: TAB }],
+      spacing: { after: last ? 240 : 320 },
+      border: last ? { bottom: { style: BorderStyle.SINGLE, size: 12, space: 2, color: "000000" } } : undefined,
+      children: [run(label, true), new TextRun({ text: `\t: ${value}`, bold: true, font: FONT, size: SIZE })],
+    });
+  const body = (text: string) =>
+    new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after: 240, line: LINE }, children: [run(text)] });
+  const signature = (label: string, name: string, title?: string) => [
+    new Paragraph({ spacing: { after: 400 }, keepNext: true, children: [run(label)] }),
+    new Paragraph({ keepNext: true, keepLines: true, children: [run("_____________________")] }),
+    new Paragraph({ keepNext: !!title, children: [run(name)] }),
+    ...(title ? [new Paragraph({ spacing: { after: 200 }, children: [run(title)] })] : []),
+  ];
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: { page: { margin: { top: 2400, right: 1440, bottom: 1440, left: 1440 } } },
+        children: [
+          headerLine("TO", full.toUpperCase()),
+          headerLine("FROM", "HR DEPARTMENT"),
+          headerLine("DATE", noticeText),
+          headerLine("RE", "NOTICE OF TERMINATION OF PROBATIONARY EMPLOYMENT", true),
+          new Paragraph({ spacing: { before: 120, after: 240, line: LINE }, children: [run(`Dear ${first},`)] }),
+          body(
+            `We are writing to inform you about the outcome of your probationary employment with the company. After a thorough review of your employment during the probationary period, we regret to inform you that you did not meet the standards required for continued employment. As a result, your employment with the company will end effective ${effectiveText}.`
+          ),
+          body(
+            "Please ensure that all company property in your possession, including keys and any other items under your custody or control, is returned to the company on or before your last working day."
+          ),
+          body(
+            "We appreciate the time and effort you have allocated during your tenure, and we wish you the best in your future endeavors."
+          ),
+          ...signature("Prepared by:", "Hazel E. Bayani", "HR Admin"),
+          ...signature("Verified by:", "Paula J. Paguntalan", "Senior HR Officer"),
+          ...signature("Noted by:", "Lucia Bury", "Global Operations & Customer Solutions Manager"),
+          ...signature("Received by:", full),
+          new Paragraph({ spacing: { before: 80 }, children: [run("Date: ________________")] }),
+        ],
+      },
+    ],
+  });
+
+  const blob = await withLetterhead(await Packer.toBlob(doc));
+  const filename = `Notice of Termination of Probationary - ${fileName.replace(/[\\/:*?"<>|]/g, "")}.docx`;
+  await uploadCOEFile(blob, employee.id, filename);
+  saveBlob(blob, filename);
+}
+
+
+/** "Team Simonds BGC (Arch 1 & Simonds WA)" → "Simonds BGC", as the letter prints it. */
+export function teamLetterLabel(team: string): string {
+  return team.replace(/^Team\s+/i, "").replace(/\s*\(.*\)\s*$/, "").trim();
+}
+
+/**
+ * Notification of Lateral Transfer, laid out like the HR template: date, name and the
+ * position held before the move, the effective date, the new position with the old one in
+ * brackets, the new department/team, Lucia's sign-off and the employee's acceptance line.
+ */
+export async function exportLateralTransferDocx(
+  employee: Employee,
+  t: {
+    documentDate: string;
+    effectiveDate: string;
+    previousPosition: string;
+    newPosition: string;
+    departmentTeam: string;
+    salutation: string;
+  }
+) {
+  const {
+    Document,
+    Packer,
+    Paragraph,
+    TextRun,
+    AlignmentType,
+    BorderStyle,
+    Table,
+    TableRow,
+    TableCell,
+    WidthType,
+  } = await import("docx");
+  const FONT = "Arial";
+  const SIZE = 22; // 11pt
+  const full = properCase(probationNoticeName(employee).full);
+  const previousPosition = properCase(t.previousPosition);
+  const newPosition = properCase(t.newPosition);
+  const salutation = properCase(t.salutation);
+  const departmentTeam = properCase(t.departmentTeam);
+  const LINE = 276; // 1.15 line spacing, a little more air than single
+  const run = (text: string, bold = false) => new TextRun({ text, bold, font: FONT, size: SIZE });
+  const line = (text: string, after = 0, bold = false) =>
+    new Paragraph({ spacing: { after, line: LINE }, children: [run(text, bold)] });
+  const body = (text: string, after: number) =>
+    new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { after, line: LINE }, children: [run(text)] });
+
+  const none = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+  const rule = { style: BorderStyle.SINGLE, size: 6, color: "000000" };
+  const cell = (children: InstanceType<typeof Paragraph>[], width: number, ruled: boolean) =>
+    new TableCell({
+      width: { size: width, type: WidthType.DXA },
+      borders: { top: ruled ? rule : none, bottom: none, left: none, right: none },
+      children,
+    });
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: { page: { margin: { top: 2400, right: 1440, bottom: 1440, left: 1440 } } },
+        children: [
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 480 },
+            children: [run("NOTIFICATION OF LATERAL TRANSFER", true)],
+          }),
+          line(`Date: ${formatDate(t.documentDate, "MMMM d, yyyy")}`, 320),
+          line(full),
+          line(previousPosition, 320),
+          line(`Dear ${salutation},`, 280),
+          body(
+            `We are pleased to inform you that, effective ${formatDate(t.effectiveDate, "MMMM dd, yyyy")}, your employment details with Realcognita Inc. have been updated as follows:`,
+            480
+          ),
+          line("POSITION:", 60, true),
+          new Paragraph({
+            spacing: { after: 320, line: LINE },
+            children: [
+              run(newPosition),
+              ...(previousPosition && previousPosition !== newPosition ? [run(` (previously ${previousPosition})`)] : []),
+            ],
+          }),
+          line(`DEPARTMENT/TEAM: ${departmentTeam}`, 480, true),
+          body(
+            "This update reflects a lateral transfer/designation change. There will be no change to your employment status, salary, benefits or other terms and conditions of your employment, unless otherwise communicated in writing.",
+            480
+          ),
+          body(
+            "All other terms and conditions of your employment not specifically amended by this letter shall remain unchanged and in full force and effect.",
+            280
+          ),
+          line("We look forward to your continued success!", 280),
+          new Paragraph({ spacing: { after: 480 }, keepNext: true, children: [run("Yours sincerely,")] }),
+          new Paragraph({ keepNext: true, children: [run("______________________________")] }),
+          new Paragraph({ keepNext: true, children: [run("Lucia Bury")] }),
+          new Paragraph({ keepNext: true, spacing: { after: 720 }, children: [run("Global Operations Manager")] }),
+          new Table({
+            width: { size: 8550, type: WidthType.DXA },
+            columnWidths: [6250, 360, 1940],
+            borders: {
+              top: none,
+              bottom: none,
+              left: none,
+              right: none,
+              insideHorizontal: none,
+              insideVertical: none,
+            },
+            rows: [
+              new TableRow({
+                cantSplit: true,
+                children: [
+                  cell(
+                    [
+                      new Paragraph({
+                        indent: { left: 120 },
+                        children: [
+                          run(
+                            `I, ${full}, hereby sign and accept this letter and the terms and conditions contained herein.`
+                          ),
+                        ],
+                      }),
+                    ],
+                    6250,
+                    true
+                  ),
+                  cell([new Paragraph({ children: [] })], 360, false),
+                  cell([new Paragraph({ alignment: AlignmentType.CENTER, children: [run("Date")] })], 1940, true),
+                ],
+              }),
+            ],
+          }),
+        ],
+      },
+    ],
+  });
+
+  const blob = await withLetterhead(await Packer.toBlob(doc));
+  saveBlob(blob, `Lateral Transfer - ${full.replace(/[\\/:*?"<>|]/g, "")}.docx`);
 }
 
 /**

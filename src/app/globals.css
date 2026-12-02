@@ -44,10 +44,9 @@
   --color-warn-soft: var(--warn-soft);
   --color-success: var(--success);
   --color-success-soft: var(--success-soft);
-  /* System-native stack: no webfont request, so first paint never waits on the network
-     and the build stays hermetic. */
-  --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* Open Sans (Google, via next/font) app-wide, system fonts as the fallback. */
+  --font-display: var(--font-open-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Display", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: var(--font-open-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 html {
@@ -418,4 +417,97 @@ textarea:focus-visible,
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Highlighted section titles (Lateral Transfer, COE, Termination): Plus Jakarta Sans. */
+.font-premium {
+  font-family: var(--font-premium), var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Table headers on one line; their tables already scroll sideways when narrow. */
+th {
+  white-space: nowrap;
+}
+
+/* Print / Save PDF (Org Chart): just the page content, no sidebar or top bar. */
+@media print {
+  aside,
+  header,
+  nav {
+    display: none !important;
+  }
+  main {
+    overflow: visible !important;
+  }
+}
+
+/* Org Chart → By Supervisor: reporting lines drawn between nested lists. */
+.org-tree {
+  display: flex;
+  justify-content: center;
+}
+.org-tree ul {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  margin: 0;
+  padding: 1.5rem 0 0;
+}
+.org-tree > ul {
+  padding-top: 0;
+}
+.org-tree li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  list-style: none;
+  padding: 1.5rem 0.5rem 0;
+}
+.org-tree li::before,
+.org-tree li::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 1.5rem;
+  border-top: 2px solid var(--border);
+}
+.org-tree li::after {
+  right: auto;
+  left: 50%;
+  border-left: 2px solid var(--border);
+}
+.org-tree li:only-child::before,
+.org-tree li:only-child::after {
+  display: none;
+}
+.org-tree li:only-child {
+  padding-top: 0;
+}
+.org-tree li:first-child::before,
+.org-tree li:last-child::after {
+  border: 0;
+}
+.org-tree li:last-child::before {
+  border-right: 2px solid var(--border);
+  border-top-right-radius: 8px;
+}
+.org-tree li:first-child::after {
+  border-top-left-radius: 8px;
+}
+.org-tree ul ul::before,
+.org-tree .org-leaves::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 1.5rem;
+  border-left: 2px solid var(--border);
+}
+.org-tree .org-leaves {
+  position: relative;
+  padding-top: 1.5rem;
 }

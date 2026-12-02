@@ -7,10 +7,24 @@ import { Button, Card, Input } from "@/components/ui";
 import { formatDate } from "@/lib/dates";
 import { inRange, rangeFor } from "@/lib/dateRanges";
 import { useNotifications } from "@/lib/notificationContext";
-import { countableEmployees, hasLeft, resignedCoeIndex, separationReason } from "@/lib/employeeStatus";
-import { NO_CLIENT, TEAM_CLIENTS_KEY, type TeamClient, clientOf, teamClientMap, teamOf } from "@/lib/groceryPackage";
+import {
+  countableEmployees,
+  hasLeft,
+  probationTerminationReason,
+  resignedCoeIndex,
+  separationReason,
+} from "@/lib/employeeStatus";
+import {
+  NO_CLIENT,
+  TEAM_CLIENTS_KEY,
+  type TeamClient,
+  clientOf,
+  teamClientMap,
+  teamOf,
+  transferTeam,
+} from "@/lib/groceryPackage";
 import { sixthMonthRows } from "./SixthMonthReport";
-import type { COERequest, Employee, ER2Form } from "@/types";
+import type { COERequest, Employee, ER2Form, MilestoneNote } from "@/types";
 
 type Report = { key: string; title: string; sheet: string; columns: { header: string; width: number }[]; rows: string[][] };
 
@@ -28,6 +42,7 @@ export function ReportExportSection() {
   const { items: employees } = useSupabaseStore<Employee>("hr_employees", []);
   const { items: er2Forms } = useSupabaseStore<ER2Form>("hr_er2_forms", []);
   const { items: savedClients } = useSupabaseStore<TeamClient>(TEAM_CLIENTS_KEY, []);
+  const { items: milestoneNotes } = useSupabaseStore<MilestoneNote>("hr_milestone_notes", []);
   const { notify } = useNotifications();
 
   const [startDate, setStartDate] = useState(monthRange.start);
@@ -84,6 +99,38 @@ export function ReportExportSection() {
       const e = byId.get(r.id);
       return [r.name, r.position, r.department, (e && teamOf(e)?.team) || "", day(r.sixthMonth)];
     });
+
+    // Lateral Transfer: every transfer whose effective date falls in the range.
+    const lateral = employees
+      .flatMap((e) =>
+        (e.lateralTransfers || [])
+          .filter((t) => inRange(t.effectiveDate, startDate, endDate))
+          .map((t) => ({ e, t }))
+      )
+      .sort((a, b) => a.t.effectiveDate.localeCompare(b.t.effectiveDate))
+      .map(({ e, t }) => [
+        e.name,
+        e.position || "",
+        t.previousPosition,
+        t.newPosition,
+        day(t.effectiveDate),
+        t.previousDepartment,
+        t.newDepartment,
+        t.previousTeam || "",
+        transferTeam(e, t.newDepartment, t.newTeam),
+      ]);
+
+    // Termination of Probationary: termination date (the Resigned Last Day) in the range.
+    const terminated = employees
+      .filter((e) => e.probationTermination && inRange(e.probationTermination.effectiveDate, startDate, endDate))
+      .sort((a, b) => a.probationTermination!.effectiveDate.localeCompare(b.probationTermination!.effectiveDate))
+      .map((e) => [
+        e.name,
+        e.position || "",
+        e.department || "",
+        day(e.probationTermination!.effectiveDate),
+        probationTerminationReason(e, milestoneNotes),
+      ]);
 
     return [
       {
@@ -145,8 +192,38 @@ export function ReportExportSection() {
         ],
         rows: sixth,
       },
+      {
+        key: "lateral",
+        title: "Lateral Transfer",
+        sheet: "Lateral Transfer",
+        columns: [
+          { header: "Employee Name", width: 30 },
+          { header: "Current / New Position", width: 30 },
+          { header: "Previous Position", width: 30 },
+          { header: "New Position", width: 30 },
+          { header: "Effective Date", width: 20 },
+          { header: "Previous Department", width: 24 },
+          { header: "New Department", width: 24 },
+          { header: "Previous Team", width: 30 },
+          { header: "New Team", width: 30 },
+        ],
+        rows: lateral,
+      },
+      {
+        key: "terminated",
+        title: "Termination of Probationary",
+        sheet: "Termination of Probationary",
+        columns: [
+          { header: "Employee Name", width: 30 },
+          { header: "Position", width: 28 },
+          { header: "Department", width: 22 },
+          { header: "Last Effective Date", width: 22 },
+          { header: "Reason for Resignation", width: 40 },
+        ],
+        rows: terminated,
+      },
     ];
-  }, [coeRequests, employees, er2Forms, savedClients, startDate, endDate]);
+  }, [coeRequests, employees, er2Forms, savedClients, milestoneNotes, startDate, endDate]);
 
   function coverageLabel(): string {
     const s = new Date(`${startDate}T00:00:00`);
@@ -213,7 +290,7 @@ export function ReportExportSection() {
     <Card>
       <h2 className="font-display text-lg text-ink">Reports by Date</h2>
       <p className="mt-1 text-xs text-ink-muted">
-        Pick a date coverage to see these five reports for it, and export them to Excel — one sheet each.
+        Pick a date coverage to see these reports for it, and export them to Excel — one sheet each.
       </p>
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1 text-xs text-ink-muted">
@@ -242,7 +319,7 @@ export function ReportExportSection() {
               </div>
             ) : (
               <div className="mt-2 overflow-x-auto rounded-lg border border-border">
-                <table className="w-full min-w-[640px] text-left text-sm">
+                <table className="w-full text-left text-sm" style={{ minWidth: Math.max(640, r.columns.length * 150) }}>
                   <thead>
                     <tr className="bg-background text-xs uppercase tracking-wide text-ink-muted">
                       <th className="px-3 py-2">No.</th>

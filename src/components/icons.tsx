@@ -194,3 +194,16 @@ export function BackupIcon({ className, size = 18 }: IconProps) {
     </svg>
   );
 }
+
+/** Three boxes under one, joined by lines: an organizational chart. */
+export function OrgChartIcon({ className, size = 18 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className={className} {...base}>
+      <rect x="9" y="3" width="6" height="5" rx="1" />
+      <rect x="2" y="16" width="6" height="5" rx="1" />
+      <rect x="9" y="16" width="6" height="5" rx="1" />
+      <rect x="16" y="16" width="6" height="5" rx="1" />
+      <path d="M12 8v4M5 16v-4h14v4M12 12v4" />
+    </svg>
+  );
+}

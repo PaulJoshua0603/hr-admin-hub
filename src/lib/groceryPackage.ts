@@ -190,6 +190,11 @@ export function defaultTeamOf(e: Employee): GroceryTeam | null {
  * otherwise their default — so someone just added lands on a team straight away, and a
  * department change moves them unless they were placed by hand.
  */
+/** The team a lateral transfer lands in: the one picked, else the usual team for the new department. */
+export function transferTeam(e: Employee, newDepartment: string, newTeam?: string): string {
+  return newTeam || defaultTeamOf({ ...e, department: newDepartment, team: undefined })?.team || "";
+}
+
 export function teamOf(e: Employee): GroceryTeam | null {
   const chosen = e.team ? TEAM_BY_NAME.get(e.team) : undefined;
   return chosen ?? defaultTeamOf(e);

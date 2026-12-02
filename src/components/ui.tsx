@@ -41,8 +41,13 @@ export function SectionHeading({
   subtitle,
   action,
   toolbar,
+  badge,
+  titleClassName = "font-display text-2xl tracking-tight",
 }: {
   title: string;
+  /** Shown beside the title, e.g. the employee's Active / Resigned status. */
+  badge?: React.ReactNode;
+  titleClassName?: string;
   subtitle?: string;
   /** One or two controls that belong beside the title. */
   action?: React.ReactNode;
@@ -55,7 +60,10 @@ export function SectionHeading({
         {/* min-w-0 lets the text shrink gracefully; the action group may shrink too, so a
             long row of buttons can no longer squeeze the subtitle into a narrow column. */}
         <div className="min-w-0 sm:flex-1">
-          <h1 className="font-display text-2xl tracking-tight text-ink">{title}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <h1 className={`${titleClassName} text-ink`}>{title}</h1>
+            {badge}
+          </div>
           {subtitle && (
             <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-muted">{subtitle}</p>
           )}
@@ -170,6 +178,29 @@ export function buttonClasses(variant: ButtonVariant = "primary", size: ButtonSi
   }[variant];
   const sizes = { sm: "h-8 px-2.5 text-xs", md: "h-9 px-3.5 text-sm" }[size];
   return `press-scale inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition-all duration-150 disabled:pointer-events-none disabled:opacity-50 ${FOCUS_RING} ${sizes} ${variants}`;
+}
+
+/**
+ * A highlighted title strip for a box inside a card: accent bar on the left, tinted
+ * background, premium font. "warn" for the offboarding boxes (resigned, termination).
+ */
+export function BoxTitle({
+  title,
+  subtitle,
+  tone = "accent",
+}: {
+  title: string;
+  subtitle?: React.ReactNode;
+  tone?: "accent" | "warn";
+}) {
+  const colors =
+    tone === "warn" ? "border-warn bg-warn-soft text-warn" : "border-accent bg-accent-soft text-accent";
+  return (
+    <div className={`mb-3 rounded-lg border-l-4 px-3.5 py-2.5 ${colors}`}>
+      <p className="font-premium text-[15px] font-bold leading-tight">{title}</p>
+      {subtitle && <p className="mt-1 text-xs leading-relaxed text-ink-muted">{subtitle}</p>}
+    </div>
+  );
 }
 
 /** A file picker that looks and sizes exactly like a Button. */
@@ -287,7 +318,7 @@ export function StatusSelect<T extends string>({
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as T)}
-        className={`h-8 w-full appearance-none rounded-full border-0 py-0 pl-3 pr-8 text-xs font-semibold ring-1 ring-inset transition-shadow ${FOCUS_RING} disabled:cursor-not-allowed disabled:opacity-60 ${
+        className={`h-8 w-full min-w-max appearance-none rounded-full border-0 py-0 pl-3 pr-8 text-xs font-semibold ring-1 ring-inset transition-shadow ${FOCUS_RING} disabled:cursor-not-allowed disabled:opacity-60 ${
           disabled ? "" : "cursor-pointer"
         } ${toneStyles[tone(value)]}`}
       >

@@ -292,6 +292,8 @@ export type MilestoneNote = {
   note: string;
   /** Why, when the 6th-month note is "Not Regularized". */
   reason?: string;
+  /** 6th Month's Concern: notes from the 6th-month discussion with the employee. */
+  concern?: string;
 };
 
 export type ER2ReportRow = {
@@ -575,6 +577,25 @@ export function regularizationIncrease(e: {
 export const DEFAULT_WORK_LOCATION =
   "15F Four/Neo 4th Avenue corner 30th and 31st Streets, Bonifacio Global City, Taguig City";
 
+/** One lateral transfer: what the employee moved from and to, and the two letter dates. */
+export type LateralTransfer = {
+  id: string;
+  /** Date printed on the letter (when it was created). */
+  documentDate: string;
+  /** Date the transfer takes effect. */
+  effectiveDate: string;
+  previousPosition: string;
+  newPosition: string;
+  previousDepartment: string;
+  newDepartment: string;
+  previousTeam?: string;
+  newTeam?: string;
+  /** "Dear ___," — the first name, or what the employee goes by. */
+  salutation: string;
+  createdAt: string;
+  updatedAt?: string;
+};
+
 export type Employee = {
   id: string;
   name: string;
@@ -646,6 +667,13 @@ export type Employee = {
   photoPath?: string;
   /** Ticked once the resignation letter has been collected. */
   resignationLetterCollected?: boolean;
+  /**
+   * Notice of Termination of Probationary Employment: the date on the notice and the day
+   * the employment ends. Saving it also sets the Last Day to the termination date.
+   */
+  probationTermination?: { noticeDate: string; effectiveDate: string; generatedAt: string };
+  /** Every lateral transfer, oldest first. The latest one is the current position/department. */
+  lateralTransfers?: LateralTransfer[];
   immediateSupervisor?: string;
   workingHours?: string;
   /** The client account the employee is placed on. */
