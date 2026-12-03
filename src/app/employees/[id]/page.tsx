@@ -24,6 +24,7 @@ import {
   PROBATION_TERMINATION_REASON,
   probationTerminationReason,
   sixthMonthNotRegularizedReason,
+  terminationReasonOf,
   resignedCoeIndex,
   separationDate as separationDateOf,
 } from "@/lib/employeeStatus";
@@ -182,14 +183,15 @@ export default function EmployeeDetailPage({
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
 
-  // Standard Notes / Task List items added after this record was made (e.g. "Print
-  // Application & ID Form") are slotted into its list once, in their place, ticks kept.
+  // The record's task list is brought onto the current standard checklist once (custom
+  // items and a finished list's ticks kept), plus "13. Once an Employee Resigns".
   const taskListBefore = employee?.onboardingChecklist;
   useEffect(() => {
     if (!employee || !taskListBefore?.length) return;
     const merged = withNotesTaskListAdditions(taskListBefore);
-    const count = (list: typeof merged) => list.reduce((n, c) => n + c.items.length, 0);
-    if (count(merged) !== count(taskListBefore)) update(employee.id, { onboardingChecklist: merged });
+    if (merged !== taskListBefore && JSON.stringify(merged) !== JSON.stringify(taskListBefore)) {
+      update(employee.id, { onboardingChecklist: merged });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the record or its list changes
   }, [employee?.id, taskListBefore]);
   // Rehire details being entered, before they are applied to the record.
@@ -209,7 +211,10 @@ export default function EmployeeDetailPage({
   const [resignedForm, setResignedForm] = useState({
     dateRequested: todayISO().slice(0, 10),
     separationDate: "",
+    dateIssued: dayISO(new Date()),
   });
+  /** Date Issued on the Regularization letters (Employment Milestones). */
+  const [regularizationIssued, setRegularizationIssued] = useState(() => dayISO(new Date()));
   const [terminationForm, setTerminationForm] = useState({ noticeDate: "", effectiveDate: "" });
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
@@ -296,7 +301,7 @@ export default function EmployeeDetailPage({
       dateRequested: new Date(purposeForm.dateRequested).toISOString(),
       dateGiven: purposeForm.dateIssued ? new Date(purposeForm.dateIssued).toISOString() : undefined,
     });
-    await exportCOEWithPurposeDocx(employee!.name, purposeForm.purpose.trim(), employee!);
+    await exportCOEWithPurposeDocx(employee!.name, purposeForm.purpose.trim(), employee!, purposeForm.dateIssued || dayISO(new Date()));
     notify(`COE with Purpose generated for "${employee!.name}"`, "created");
     setPurposeForm({ purpose: "", dateRequested: todayISO().slice(0, 10), dateIssued: "" });
     refreshCoeFiles();
@@ -319,10 +324,15 @@ export default function EmployeeDetailPage({
       email: employee!.realcognitaEmail || "",
       purpose: "",
       dateRequested: new Date(resignedForm.dateRequested).toISOString(),
+      dateGiven: `${resignedForm.dateIssued || dayISO(new Date())}T00:00:00.000Z`,
     });
-    await exportCOEResignedDocx(employee!.name, { ...employee!, lastDay: sepISO || employee!.lastDay });
+    await exportCOEResignedDocx(
+      employee!.name,
+      { ...employee!, lastDay: sepISO || employee!.lastDay },
+      resignedForm.dateIssued || dayISO(new Date())
+    );
     notify(`COE for Resigned generated for "${employee!.name}"`, "created");
-    setResignedForm({ dateRequested: todayISO().slice(0, 10), separationDate: "" });
+    setResignedForm({ dateRequested: todayISO().slice(0, 10), separationDate: "", dateIssued: dayISO(new Date()) });
     refreshCoeFiles();
   }
 
@@ -343,7 +353,8 @@ export default function EmployeeDetailPage({
       probationTermination: { noticeDate, effectiveDate, generatedAt: new Date().toISOString() },
       lastDay: effectiveDate,
       resignedStatus: "resigned",
-      reasonForLeaving: probationTerminationReason(employee, milestoneNotes) || PROBATION_TERMINATION_REASON,
+      // The Reason of Termination is kept on its own — this is not a resignation.
+      terminationReason: probationTerminationReason(employee, milestoneNotes) || undefined,
     });
     await exportProbationTerminationDocx(employee, noticeDate, effectiveDate);
     notify(`Notice of Termination of Probationary generated for "${employee.name}"`, "created");
@@ -1656,7 +1667,17 @@ export default function EmployeeDetailPage({
                     {m.key === "sixthMonth" && (
                       // The percentage sits with the button that spends it: the letter
                       // cannot be written without it, and this is where it is written.
-                      <div className="mt-4 grid grid-cols-1 items-end gap-3 border-t border-border pt-4 sm:grid-cols-[auto_1fr_1fr]">
+                      <div className="mt-4 grid grid-cols-1 items-end gap-3 border-t border-border pt-4 sm:grid-cols-[auto_auto_1fr_1fr]">
+                        <label className="flex flex-col gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                          Date Issued
+                          <Input
+                            type="date"
+                            className="w-full text-sm sm:w-40"
+                            value={regularizationIssued}
+                            onChange={(e) => setRegularizationIssued(e.target.value)}
+                            title="The date printed on the Regularization letter"
+                          />
+                        </label>
                         <label className="flex flex-col gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                           Increase
                           <span className="relative">
@@ -1684,14 +1705,14 @@ export default function EmployeeDetailPage({
                         <Button
                           variant="ghost"
                           className={NEXT_STEP_BUTTON}
-                          onClick={() => exportRegularizationWithIncreaseDocx(employee)}
+                          onClick={() => exportRegularizationWithIncreaseDocx(employee, regularizationIssued)}
                         >
                           Regularization W/Increase
                         </Button>
                         <Button
                           variant="ghost"
                           className={NEXT_STEP_BUTTON}
-                          onClick={() => exportRegularizationNoIncreaseDocx(employee)}
+                          onClick={() => exportRegularizationNoIncreaseDocx(employee, regularizationIssued)}
                         >
                           Regularization No Increase
                         </Button>
@@ -1852,16 +1873,43 @@ export default function EmployeeDetailPage({
                     </span>
                   )}
                 </label>
-                <label className="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
-                  Resignation Reason
-                  <Textarea
-                    rows={2}
-                    placeholder="e.g. Career growth, relocation, health reasons"
-                    value={employee.reasonForLeaving || ""}
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  Date issued
+                  <Input
+                    type="date"
+                    value={resignedForm.dateIssued}
                     disabled={!isEditing}
-                    onChange={(e) => update(employee.id, { reasonForLeaving: e.target.value })}
+                    onChange={(e) => setResignedForm((f) => ({ ...f, dateIssued: e.target.value }))}
                   />
+                  {resignedForm.dateIssued && (
+                    <span className="text-[11px] text-ink-muted">
+                      Issued on {formatDate(`${resignedForm.dateIssued}T00:00:00.000Z`, "MMMM d, yyyy")} at Taguig City
+                    </span>
+                  )}
                 </label>
+                {employee.probationTermination ? (
+                  // Terminated during probation: the COE shows "Reason", taken from the
+                  // Termination of Probationary form, not a resignation reason.
+                  <div className="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
+                    Reason
+                    <div className="rounded-lg border border-warn/30 bg-warn-soft px-3 py-2 text-sm text-ink">
+                      <span className="font-semibold text-warn">Termination of Probationary</span>
+                      {terminationReasonOf(employee) ? ` – ${terminationReasonOf(employee)}` : ""}
+                    </div>
+                    <span className="text-[11px]">From the Termination of Probationary form below.</span>
+                  </div>
+                ) : (
+                  <label className="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
+                    Resignation Reason
+                    <Textarea
+                      rows={2}
+                      placeholder="e.g. Career growth, relocation, health reasons"
+                      value={employee.reasonForLeaving || ""}
+                      disabled={!isEditing}
+                      onChange={(e) => update(employee.id, { reasonForLeaving: e.target.value })}
+                    />
+                  </label>
+                )}
                 <div className="sm:col-span-2">
                   <Checkbox
                     checked={!!employee.resignationLetterCollected}
@@ -1912,7 +1960,7 @@ export default function EmployeeDetailPage({
                   )}
                 </label>
                 <label className="flex flex-col gap-1 text-xs text-ink-muted sm:col-span-2">
-                  Reason for Resignation
+                  Reason of Termination
                   <Textarea
                     rows={2}
                     placeholder={
@@ -1920,9 +1968,9 @@ export default function EmployeeDetailPage({
                         ? `From 6th Month notes: ${sixthMonthNotRegularizedReason(employee, milestoneNotes)}`
                         : "e.g. Did not meet the standards for regularization"
                     }
-                    value={employee.reasonForLeaving || ""}
+                    value={employee.terminationReason ?? terminationReasonOf(employee)}
                     disabled={!isEditing}
-                    onChange={(e) => update(employee.id, { reasonForLeaving: e.target.value })}
+                    onChange={(e) => update(employee.id, { terminationReason: e.target.value })}
                   />
                   <span className="text-[11px] text-ink-muted">
                     Left empty, the reason comes from Milestones → 6th Month → Notes.

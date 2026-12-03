@@ -186,6 +186,7 @@ export default function GroceryPackage({
     pickClient(ALL);
   }
 
+  /** One landscape Word document, every team's signing table, about three pages. */
   async function handleExport() {
     if (filtered.length === 0) {
       notify("No employees to export for this filter.", "warn");
@@ -193,125 +194,13 @@ export default function GroceryPackage({
     }
     setExporting(true);
     try {
-      const ExcelJS = (await import("exceljs")).default;
-      const wb = new ExcelJS.Workbook();
-      const solid = (argb: string) => ({ type: "pattern" as const, pattern: "solid" as const, fgColor: { argb } });
-      const thin = { style: "thin" as const, color: { argb: "FF9CA3AF" } };
-      const box = { top: thin, left: thin, bottom: thin, right: thin };
       const today = format(new Date(), "MMMM d, yyyy");
-
-      // Summary first: every department, its team and its count, with the grand total.
-      const summary = wb.addWorksheet("Summary");
-      summary.columns = [{ width: 6 }, { width: 24 }, { width: 46 }, { width: 34 }, { width: 12 }];
-      const sTitle = summary.addRow(["Grocery Package — Employees per Department"]);
-      summary.mergeCells(sTitle.number, 1, sTitle.number, 5);
-      sTitle.getCell(1).font = { bold: true, size: 13 };
-      sTitle.getCell(1).fill = solid("FFEAF4F1");
-      sTitle.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
-      const sDate = summary.addRow([`As of ${today}`]);
-      summary.mergeCells(sDate.number, 1, sDate.number, 5);
-      sDate.getCell(1).alignment = { horizontal: "center" };
-      sDate.getCell(1).font = { italic: true, color: { argb: "FF6B7280" } };
-      const sHead = summary.addRow(["No.", "Client", "Team", "Department", "Employees"]);
-      sHead.eachCell((c, col) => {
-        c.font = { bold: true, color: { argb: "FFFFFFFF" } };
-        c.fill = solid("FF0E5E56");
-        c.border = box;
-        c.alignment = { horizontal: col === 1 || col === 5 ? "center" : "left", vertical: "middle" };
-      });
-      counts.forEach((d, i) => {
-        const row = summary.addRow([i + 1, d.client, d.team || "No team assigned", d.departments.join(" / "), d.count]);
-        row.eachCell((c, col) => {
-          c.border = box;
-          if (col === 1 || col === 5) c.alignment = { horizontal: "center" };
-        });
-      });
-      const sTotal = summary.addRow(["", "Grand Total", "", "", filtered.length]);
-      sTotal.eachCell((c, col) => {
-        c.font = { bold: true };
-        c.border = box;
-        if (col === 5) c.alignment = { horizontal: "center" };
-      });
-
-      // Then one signing sheet per team (or per department with no team).
-      grocerySheets(filtered, ["Summary"]).forEach((group) => {
-        const ws = wb.addWorksheet(group.sheet);
-        ws.columns = [{ width: 6 }, { width: 14 }, { width: 32 }, { width: 34 }, { width: 28 }];
-
-        const title = ws.addRow([group.title]);
-        ws.mergeCells(title.number, 1, title.number, 5);
-        title.height = 22;
-        title.getCell(1).font = { bold: true, size: 13 };
-        title.getCell(1).fill = solid("FFEAF4F1");
-        title.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
-
-
-        const head = ws.addRow(["No.", "Employee ID", "Full Name", "Position", "Signature"]);
-        head.height = 20;
-        head.eachCell((c, col) => {
-          c.font = { bold: true, color: { argb: "FFFFFFFF" } };
-          c.fill = solid("FF0E5E56");
-          c.border = box;
-          c.alignment = { horizontal: col === 1 ? "center" : "left", vertical: "middle" };
-        });
-
-        group.employees.forEach((e, i) => {
-          const row = ws.addRow([i + 1, e.companyIdNumber || "", groceryFullName(e), e.position || "", ""]);
-          // Tall enough to sign in.
-          row.height = 24;
-          row.eachCell({ includeEmpty: true }, (c, col) => {
-            c.border = box;
-            c.alignment = { horizontal: col === 1 ? "center" : "left", vertical: "middle" };
-          });
-          // Someone listed only here: the ID cell says so, in amber.
-          const note = groceryNote(e);
-          if (note) {
-            const id = row.getCell(2);
-            id.value = "VIETNAM";
-            id.fill = solid("FFFDE68A");
-            id.note = note;
-          }
-        });
-
-        ws.addRow([]);
-        const total = ws.addRow([
-          `Total: ${group.employees.length} Employee${group.employees.length === 1 ? "" : "s"}`,
-        ]);
-        total.getCell(1).font = { bold: true };
-
-        // Under the Total and outside it: people who sign here without being on this team
-        // (Leadership, Management on Admin & HR), each with a note saying which team.
-        if (group.appended.length > 0) {
-          ws.getColumn(6).width = 22;
-          ws.addRow([]);
-          group.appended.forEach(({ employee: e, note }) => {
-            const row = ws.addRow(["", e.companyIdNumber || "", groceryFullName(e), e.position || "", "", note]);
-            row.height = 24;
-            for (let col = 1; col <= 5; col++) {
-              const c = row.getCell(col);
-              c.border = box;
-              c.alignment = { horizontal: col === 1 ? "center" : "left", vertical: "middle" };
-            }
-            const tag = row.getCell(6);
-            tag.font = { italic: true, color: { argb: "FF92400E" } };
-            tag.fill = solid("FFFDE68A");
-            tag.alignment = { vertical: "middle" };
-          });
-        }
-
-        // Prints on one page width with the column headings repeated on every page.
-        ws.pageSetup = { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
-        ws.pageSetup.printTitlesRow = `${head.number}:${head.number}`;
-      });
-
-      const buffer = await wb.xlsx.writeBuffer();
-      const blob = new Blob([buffer], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      });
+      const { buildGroceryPackageDocx } = await import("@/lib/groceryDocx");
+      const blob = await buildGroceryPackageDocx(grocerySheets(filtered), today);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Grocery Package - ${today}.xlsx`;
+      a.download = `Grocery Package - ${today}.docx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -382,9 +271,9 @@ export default function GroceryPackage({
           onClick={handleExport}
           disabled={exporting}
           className="ml-auto"
-          title="One sheet per team, plus a Summary sheet with the department counts"
+          title="One landscape Word document, grouped by team, for employees to sign"
         >
-          {exporting ? "Exporting…" : "Export to Excel"}
+          {exporting ? "Exporting…" : "Export to DOCX"}
         </Button>
       </div>
 

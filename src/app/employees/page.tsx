@@ -57,7 +57,9 @@ import {
   separationDate as separationDateOf,
   separationReason,
   hasLeft,
+  lastDayArrived,
   PROBATION_TERMINATION_REASON,
+  terminationReasonOf,
 } from "@/lib/employeeStatus";
 import { EmployeeRelieverTag, RelieverTag } from "@/components/RelieverTag";
 import {
@@ -1191,7 +1193,9 @@ async function exportEmployeeCounts(
   current: Employee[],
   newHires: Employee[],
   resigned: Employee[],
-  coeIndex: Map<string, string>
+  coeIndex: Map<string, string>,
+  /** Separation scheduled, last working day still ahead (not counted as resigned). */
+  upcomingLastDay: Employee[] = []
 ) {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
@@ -1237,22 +1241,32 @@ async function exportEmployeeCounts(
     return row;
   }
 
+  /** Widest text per column on the Current Employees sheet (header and data rows only). */
+  const fit: number[] = [];
+  const measure = (values: (string | number)[]) =>
+    values.forEach((v, i) => (fit[i] = Math.max(fit[i] || 0, String(v ?? "").length)));
+  /** No. and Employee ID: centred both ways. */
+  const CENTRED = new Set([1, 2]);
+
   function addRows(ws: Sheet, rows: Employee[], dateLabel: string, extra?: string) {
     const columns = [{ header: "No.", width: 6 }, ...BASE_COLUMNS, { header: dateLabel, width: 18 }];
     if (extra) columns.push({ header: extra, width: 20 });
     ws.columns = columns.map((c) => ({ width: c.width }));
 
     const header = ws.addRow(columns.map((c) => c.header));
-    header.eachCell((c) => {
+    measure(columns.map((c) => c.header));
+    header.eachCell((c, col) => {
       c.font = { bold: true, color: { argb: "FFFFFFFF" } };
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF0E5E56" } };
+      c.alignment = { horizontal: CENTRED.has(col) ? "center" : "left", vertical: "middle" };
     });
 
     [...rows].sort(bySurname).forEach((e, i) => {
       const row: (string | number)[] = [
         i + 1,
         e.companyIdNumber || "",
-        filingName(e),
+        // ALL CAPS in the export only; the record keeps its own casing.
+        filingName(e).toUpperCase(),
         ...nameColumns(e),
         e.department || "",
         e.immediateSupervisor || "",
@@ -1262,7 +1276,11 @@ async function exportEmployeeCounts(
         const sep = separationDateOf(e, coeIndex);
         row.push(sep ? formatDate(sep, "MMMM d, yyyy") : "");
       }
-      ws.addRow(row);
+      measure(row);
+      const added = ws.addRow(row);
+      added.eachCell({ includeEmpty: true }, (c, col) => {
+        c.alignment = { horizontal: CENTRED.has(col) ? "center" : "left", vertical: "middle" };
+      });
     });
   }
 
@@ -1283,6 +1301,10 @@ async function exportEmployeeCounts(
   addRows(currentSheet, newHires, "Date Hired");
   currentSheet.addRow([]);
   totalLine(currentSheet, `Total New Hires: ${newHires.length}`);
+  // Every column as wide as its longest entry, so nothing is cut off or overlaps.
+  fit.forEach((len, i) => {
+    currentSheet.getColumn(i + 1).width = Math.min(60, Math.max(i === 0 ? 6 : 10, len + 3));
+  });
 
   // (The Under 6-Month Probation sheet is no longer exported.)
 
@@ -1343,6 +1365,45 @@ async function exportEmployeeCounts(
   });
   totalLine(resignedSheet, `Total Resigned: ${resigned.length}`);
 
+  // Upcoming Last Day: scheduled to leave, last working day not yet here — kept apart
+  // from the resigned total above.
+  resignedSheet.addRow([]);
+  resignedSheet.addRow([]);
+  const upTitle = resignedSheet.addRow([`UPCOMING LAST DAY (${upcomingLastDay.length})`]);
+  resignedSheet.mergeCells(upTitle.number, 1, upTitle.number, 3);
+  upTitle.getCell(1).font = { bold: true, color: { argb: "FF92400E" } };
+  upTitle.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFDE68A" } };
+  resignedSheet.getColumn(12).width = Math.max(resignedSheet.getColumn(12).width || 0, 34);
+  const upHeader = resignedSheet.addRow([
+    "No.",
+    ...BASE_COLUMNS.map((c) => c.header),
+    "Date Hired",
+    "Last Working Day",
+    "Reason",
+    "Team",
+  ]);
+  upHeader.eachCell((c) => {
+    c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFB45309" } };
+  });
+  upcomingLastDay.forEach((e, i) => {
+    resignedSheet.addRow([
+      i + 1,
+      e.companyIdNumber || "",
+      filingName(e),
+      ...nameColumns(e),
+      e.department || "",
+      e.immediateSupervisor || "",
+      e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "",
+      e.lastDay ? formatDate(e.lastDay, "MMMM dd, yyyy") : "",
+      // "Termination of Probationary – reason", or the resignation reason.
+      separationReason(e, coeIndex),
+      teamOf(e)?.team || "",
+    ]);
+  });
+  resignedSheet.addRow([]);
+  totalLine(resignedSheet, `Total Upcoming Last Day: ${upcomingLastDay.length}`);
+
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1370,6 +1431,11 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
 
   // Often asked for: the count with and without Team Simonds Pampanga.
   const simonds = current.filter((e) => teamOf(e)?.team === SIMONDS_PAMPANGA).length;
+  // Upcoming Last Day: separation scheduled (resignation or Termination of Probationary)
+  // but the last working day hasn't come. Still counted as current until it does.
+  const upcomingLastDay = [...current, ...newHires]
+    .filter((e) => e.lastDay && !lastDayArrived(e.lastDay))
+    .sort((a, b) => a.lastDay!.localeCompare(b.lastDay!));
   const groups: { key: CountGroup; label: string; list: Employee[] }[] = [
     { key: "current", label: "Current Employees", list: current },
     { key: "newHires", label: "New Hires (future onboarding date)", list: newHires },
@@ -1406,7 +1472,9 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
             note={
               g.key === "current"
                 ? `Team Simonds Pampanga: ${simonds} · Excluding Simonds Pampanga: ${current.length - simonds}`
-                : undefined
+                : g.key === "resigned"
+                  ? `Total Resigned: ${resigned.length} · Upcoming Last Day: ${upcomingLastDay.length}`
+                  : undefined
             }
             hint={openGroup === g.key ? "Hide list" : "View list"}
             active={openGroup === g.key}
@@ -1419,7 +1487,7 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
         onClick={async () => {
           setExporting(true);
           try {
-            const count = await exportEmployeeCounts(current, newHires, resigned, coeIndex);
+            const count = await exportEmployeeCounts(current, newHires, resigned, coeIndex, upcomingLastDay);
             notify(`Exported ${count} employee(s) across 3 sheets`, "created");
           } finally {
             setExporting(false);
@@ -1452,6 +1520,65 @@ function EmployeeCountSummary({ employees }: { employees: Employee[] }) {
               </Button>
             </div>
           </div>
+
+          {active.key === "resigned" && (
+            <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+              <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                <span className="font-semibold text-ink">Total Resigned: {resigned.length}</span>
+                <span className="font-semibold text-amber-600 dark:text-amber-400">
+                  Upcoming Last Day: {upcomingLastDay.length}
+                </span>
+                <span className="text-xs text-ink-muted">
+                  Scheduled to leave; they move to Resigned on their last working day.
+                </span>
+              </div>
+              {upcomingLastDay.length === 0 ? (
+                <p className="text-xs text-ink-muted">No upcoming last working days.</p>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-border bg-surface">
+                  <table className="w-full min-w-[640px] text-left text-sm">
+                    <thead>
+                      <tr className="bg-background text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        <th className="w-12 px-3 py-2 text-center">No.</th>
+                        <th className="px-3 py-2">Employee Name</th>
+                        <th className="px-3 py-2">Department</th>
+                        <th className="px-3 py-2">Team</th>
+                        <th className="px-3 py-2">Last Working Day</th>
+                        <th className="px-3 py-2">Reason</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {upcomingLastDay.map((e, i) => (
+                        <tr key={e.id} className="border-t border-border">
+                          <td className="px-3 py-2 text-center tabular-nums text-ink-muted">{i + 1}</td>
+                          <td className="px-3 py-2">
+                            <Link href={`/employees/${e.id}`} className="font-medium text-ink hover:text-accent">
+                              {e.name.toUpperCase()}
+                            </Link>
+                            {e.probationTermination && (
+                              <span className="ml-2 rounded-full bg-warn-soft px-2 py-0.5 text-[10px] font-semibold text-warn">
+                                Termination of Probationary
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-ink-muted">{e.department || "—"}</td>
+                          <td className="px-3 py-2 text-ink-muted">{teamOf(e)?.team || "—"}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-medium text-amber-600 dark:text-amber-400">
+                            {formatDate(e.lastDay!, "MMMM d, yyyy")}
+                          </td>
+                          <td className="max-w-[320px] px-3 py-2 text-ink-muted">
+                            {(e.probationTermination ? terminationReasonOf(e) : (e.reasonForLeaving || "").trim()) || (
+                              <span className="text-ink-muted/60">No reason recorded</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           {visible.length === 0 ? (
             <p className="text-sm text-ink-muted">No employees to show.</p>
@@ -1716,6 +1843,9 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
   const [expanded, setExpanded] = useState(false);
   const [category, setCategory] = useState<FilterCategory>("milestones");
   const [milestoneType, setMilestoneType] = useState<MilestoneType>("milestonesDate");
+  // Pictures: picking a Team or Department replaces the date range.
+  const [pictureTeam, setPictureTeam] = useState("");
+  const [pictureDepartment, setPictureDepartment] = useState("");
   // Grocery Package sits beside the milestone tabs but is not a dated milestone.
   const [showGrocery, setShowGrocery] = useState(false);
   // The Reliever Contract row whose absorption date is being picked, and that date.
@@ -1772,9 +1902,9 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
     // the two in step, unless a different reason was typed on the employee's page.
     const emp = employees.find((e) => e.id === employeeId);
     if (type === "sixth" && emp?.probationTermination) {
-      const current = (emp.reasonForLeaving || "").trim();
+      const current = (emp.terminationReason || "").trim();
       if (!current || current === PROBATION_TERMINATION_REASON || current === (existing?.reason || "").trim()) {
-        updateEmployee(emp.id, { reasonForLeaving: value.trim() || PROBATION_TERMINATION_REASON });
+        updateEmployee(emp.id, { terminationReason: value.trim() || undefined });
       }
     }
     if (existing) updateNote(existing.id, { reason: value });
@@ -2103,6 +2233,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
   })().sort((a, b) => (a.date < b.date ? -1 : 1));
 
   const isMilestoneView = category === "milestones";
+  const picturesByGroup = isMilestoneView && milestoneType === "pictures" && !!(pictureTeam || pictureDepartment);
   const groceryView = isMilestoneView && showGrocery;
   const isRelieverView = isMilestoneView && milestoneType === "relieverEnd";
   const dateColumnLabel =
@@ -2777,7 +2908,13 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
             <GroceryPackage employees={employees} coeIndex={coeIndex} />
           ) : (
             <>
-          <div className="mt-3 flex flex-wrap items-end gap-3">
+          {picturesByGroup && (
+            <p className="mt-3 rounded-lg border border-accent/30 bg-accent-soft px-3 py-2 text-xs text-accent">
+              Showing by Team / Department — Start and End date aren&apos;t needed. Clear the selection below to filter by
+              dates again.
+            </p>
+          )}
+          <div className={`mt-3 flex-wrap items-end gap-3 ${picturesByGroup ? "hidden" : "flex"}`}>
             <label className="flex flex-col gap-1 text-xs text-ink-muted">
               Start date
               <Input
@@ -2935,7 +3072,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                     );
                   })}
                 </div>
-              ) : (
+              ) : isMilestoneView && milestoneType === "pictures" ? null : (
                 <p className="mt-4 text-sm font-medium text-ink">Total Employees: {rows.length}</p>
               )}
 
@@ -2943,6 +3080,13 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                 milestoneType === "pictures" ? (
                 <PicturesView
                   employees={rows.map((r) => employees.find((e) => e.id === r.id)).filter((e): e is Employee => !!e)}
+                  allCurrent={employees
+                    .filter((e) => separationDate(e) === null)
+                    .sort((a, b) => a.name.localeCompare(b.name))}
+                  team={pictureTeam}
+                  department={pictureDepartment}
+                  onTeam={setPictureTeam}
+                  onDepartment={setPictureDepartment}
                   periodLabel={periodLabel()}
                 />
               ) : isMilestoneView && milestoneType === "wIncrease" ? (
@@ -3311,6 +3455,12 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
     return emp?.realcognitaEmail || "";
   }
 
+  /** "Resigned", or "Termination of Probationary – reason" for someone terminated in probation. */
+  function separationLabel(r: COERequest): string {
+    const emp = employees.find((e) => e.name.trim().toLowerCase() === r.employeeName.trim().toLowerCase());
+    return emp?.probationTermination ? separationReason(emp, resignedCoeIndex(requests)) : "Resigned";
+  }
+
   function startCoeEdit(r: COERequest) {
     setEditingCoeId(r.id);
     setCoeDraft({
@@ -3437,7 +3587,7 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
             r.department,
             coeEmail(r),
             formatDate(r.dateRequested, "MMMM d, yyyy"),
-            r.category === "endOfEmployment" ? "Resigned" : r.purpose || "—",
+            r.category === "endOfEmployment" ? separationLabel(r) : r.purpose || "—",
             r.dateGiven ? formatDate(r.dateGiven, "MMMM d, yyyy") : "—",
           ]);
         });
@@ -3683,7 +3833,7 @@ function CentralizedCOETracker({ employees }: { employees: Employee[] }) {
                               </td>
                               <td className="px-3 py-2 text-ink-muted">
                                 {r.category === "endOfEmployment" ? (
-                                  "Resigned"
+                                  separationLabel(r)
                                 ) : isEditing ? (
                                   <Input
                                     value={coeDraft.purpose}

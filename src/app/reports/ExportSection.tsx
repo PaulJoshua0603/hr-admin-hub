@@ -13,6 +13,7 @@ import {
   probationTerminationReason,
   resignedCoeIndex,
   separationReason,
+  separationType,
 } from "@/lib/employeeStatus";
 import {
   NO_CLIENT,
@@ -72,19 +73,42 @@ export function ReportExportSection() {
     const purpose = inRangeCoe
       .filter((r) => r.category !== "endOfEmployment")
       .map((r) => [r.employeeName, day(r.dateRequested), day(r.dateGiven), r.purpose || ""]);
-    const resigned = inRangeCoe
-      .filter((r) => r.category === "endOfEmployment")
-      .map((r) => {
+    // COE for Resigned Employees: the COEs issued in the range, plus anyone terminated
+    // during probation whose last day falls in it — each with how they left and why.
+    const reasonOf = (e?: Employee) =>
+      !e ? "" : e.probationTermination ? probationTerminationReason(e, milestoneNotes) : separationReason(e, coeIndex);
+    const resignedCoes = inRangeCoe.filter((r) => r.category === "endOfEmployment");
+    const listed = new Set(resignedCoes.map((r) => nameKey(r.employeeName)));
+    const resigned = [
+      ...resignedCoes.map((r) => {
         const e = byName.get(nameKey(r.employeeName));
         return [
           r.employeeName,
           r.position || e?.position || "",
           r.department || e?.department || "",
           day(r.dateGiven),
-          e ? separationReason(e, coeIndex) : "",
+          e ? separationType(e) : "Resigned",
+          reasonOf(e),
           day(e?.lastDay),
         ];
-      });
+      }),
+      ...employees
+        .filter(
+          (e) =>
+            e.probationTermination &&
+            inRange(e.probationTermination.effectiveDate, startDate, endDate) &&
+            !listed.has(nameKey(e.name))
+        )
+        .map((e) => [
+          e.name,
+          e.position || "",
+          e.department || "",
+          "",
+          separationType(e),
+          reasonOf(e),
+          day(e.probationTermination!.effectiveDate),
+        ]),
+    ];
 
     const newHires = countableEmployees(employees)
       .filter((e) => e.dateHired && inRange(e.dateHired, startDate, endDate) && !hasLeft(e))
@@ -120,18 +144,6 @@ export function ReportExportSection() {
         transferTeam(e, t.newDepartment, t.newTeam),
       ]);
 
-    // Termination of Probationary: termination date (the Resigned Last Day) in the range.
-    const terminated = employees
-      .filter((e) => e.probationTermination && inRange(e.probationTermination.effectiveDate, startDate, endDate))
-      .sort((a, b) => a.probationTermination!.effectiveDate.localeCompare(b.probationTermination!.effectiveDate))
-      .map((e) => [
-        e.name,
-        e.position || "",
-        e.department || "",
-        day(e.probationTermination!.effectiveDate),
-        probationTerminationReason(e, milestoneNotes),
-      ]);
-
     return [
       {
         key: "er2",
@@ -161,8 +173,9 @@ export function ReportExportSection() {
           { header: "Position", width: 28 },
           { header: "Department", width: 20 },
           { header: "Date Issued", width: 20 },
-          { header: "Reason for Resignation", width: 32 },
-          { header: "Resignation Date", width: 20 },
+          { header: "Separation Type", width: 26 },
+          { header: "Reason", width: 36 },
+          { header: "Last Day", width: 20 },
         ],
         rows: resigned,
       },
@@ -208,19 +221,6 @@ export function ReportExportSection() {
           { header: "New Team", width: 30 },
         ],
         rows: lateral,
-      },
-      {
-        key: "terminated",
-        title: "Termination of Probationary",
-        sheet: "Termination of Probationary",
-        columns: [
-          { header: "Employee Name", width: 30 },
-          { header: "Position", width: 28 },
-          { header: "Department", width: 22 },
-          { header: "Last Effective Date", width: 22 },
-          { header: "Reason for Resignation", width: 40 },
-        ],
-        rows: terminated,
       },
     ];
   }, [coeRequests, employees, er2Forms, savedClients, milestoneNotes, startDate, endDate]);

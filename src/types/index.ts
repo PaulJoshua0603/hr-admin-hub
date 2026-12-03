@@ -376,6 +376,33 @@ export type OnboardingChecklistCategory = {
 };
 
 export const DEFAULT_NOTES_TASK_LIST_ITEMS: string[] = [
+  "Send List of Requirements.",
+  "Print List of Requirements (Application Form & ID Form) – 2 colored copies each, using the custom format.",
+  "Print Job Offer and PhilHealth Form.",
+  "Prepare Employee Folder, including Employee Name, Waiver, Picture Keeper, and BDO documents.",
+  "Get Employee ID, Biometrics, and Email Address (before printing the 201 Checklist).",
+  "Print BDO Endorsement Letter, Employee Information Sheet, Employment Contract, and 201 Checklist.",
+  "Prepare Visitor's Pass and Supplies.",
+  "Email Medical Receipt.",
+  "Send Employee Handbook.",
+  "Add Employee to Sprout.",
+  "Scan and Upload Documents to the Shared Folder.",
+  "Remind the employee to submit their COA Time-In and BDO Account Number to Payroll.",
+];
+
+/** Step 13 of the standard checklist, kept as its own group under the Notes / Task List. */
+export const RESIGNATION_TASK_LIST_TITLE = "13. Once an Employee Resigns";
+export const RESIGNATION_TASK_LIST_ITEMS: string[] = [
+  "Collect and print the Resignation Letter (RL).",
+  "Process the Certificate of Employment (COE).",
+  "Record and verify the employee's End Date.",
+  "Update the employee's status in Sprout.",
+  "Move the employee's digital records to the Inactive Shared Folder.",
+  "Transfer the employee's physical hard-copy records to the designated cabinet.",
+];
+
+/** The standard list before December 2026, to tell its items apart from ones HR added by hand. */
+const PREVIOUS_STANDARD_ITEMS = [
   "Print Employee Name and Attach to White Long Folder",
   "Attach the 1x1 & 2x2 Picture in the Folder",
   "Print Employee 201 Checklist",
@@ -401,54 +428,49 @@ export const DEFAULT_NOTES_TASK_LIST_ITEMS: string[] = [
   "Get ID No. and Biometrics",
   "Process ER2 PhilHealth Form",
   "Upload files to the Shared Folder",
-  "Remind employee to file Certificate of Attendance in Sprout (for \"Time In\" only)",
+  'Remind employee to file Certificate of Attendance in Sprout (for "Time In" only)',
 ];
 
-/**
- * Items added to the default task list after employees already existed, and the item each
- * one belongs after (null meaning first).
- *
- * A new employee gets the whole list above, but the hundreds already on file each carry
- * their own copy of it, with their own ticks and their own additions. This is what lets
- * those be brought up to date without disturbing any of that: it says where each new item
- * goes rather than replacing the list wholesale.
- */
-export const NOTES_TASK_LIST_ADDITIONS: { label: string; after: string | null }[] = [
-  { label: "Print Employee Name and Attach to White Long Folder", after: null },
-  {
-    label: "Attach the 1x1 & 2x2 Picture in the Folder",
-    after: "Print Employee Name and Attach to White Long Folder",
-  },
-  { label: "Attach Waiver Form", after: "Print List of Requirements" },
-  {
-    label: "Print Application & ID Form – 2 Copies (Colored) Custom ID",
-    after: "Print List of Requirements",
-  },
-];
+const sameLabel = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const isNotesCategory = (c: OnboardingChecklistCategory) => /notes/i.test(c.title || "");
+const isResignationCategory = (c: OnboardingChecklistCategory) => /once an employee resigns/i.test(c.title || "");
 
 /**
- * Adds any missing standard item to an employee's task list, in its proper place.
+ * Brings an employee's task list onto the current standard checklist, once.
  *
- * Everything already on the list stays exactly as it is, ticks included, and an item the
- * list already has is left alone — so this is safe to run over the same record twice.
- * Where the item it should follow is not on that list, it goes on the end rather than
- * somewhere arbitrary.
+ * The Notes / Task List takes the 12 standard steps in order; anything HR added by hand
+ * stays, after them. A list that was fully ticked comes across fully ticked (onboarding
+ * was finished). "13. Once an Employee Resigns" is added after it. Running it again on
+ * an up-to-date list changes nothing.
  */
 export function withNotesTaskListAdditions(
   categories: OnboardingChecklistCategory[]
 ): OnboardingChecklistCategory[] {
-  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  return categories.map((category) => {
-    if (!/notes/i.test(category.title || "")) return category;
-    const items = [...category.items];
-    for (const { label, after } of NOTES_TASK_LIST_ADDITIONS) {
-      if (items.some((it) => same(it.label, label))) continue;
-      const anchor = after === null ? -1 : items.findIndex((it) => same(it.label, after));
-      const at = after === null ? 0 : anchor === -1 ? items.length : anchor + 1;
-      items.splice(at, 0, { id: uuidV4(), label, checked: false });
-    }
-    return { ...category, items };
-  });
+  let out = categories;
+  const notes = out.find(isNotesCategory);
+  if (notes && !notes.items.some((it) => sameLabel(it.label, DEFAULT_NOTES_TASK_LIST_ITEMS[0]))) {
+    const custom = notes.items.filter(
+      (it) =>
+        !PREVIOUS_STANDARD_ITEMS.some((p) => sameLabel(p, it.label)) &&
+        !DEFAULT_NOTES_TASK_LIST_ITEMS.some((d) => sameLabel(d, it.label))
+    );
+    const allDone = notes.items.length > 0 && notes.items.every((it) => it.checked);
+    const items = [
+      ...DEFAULT_NOTES_TASK_LIST_ITEMS.map((label) => ({ id: uuidV4(), label, checked: allDone })),
+      ...custom,
+    ];
+    out = out.map((c) => (c === notes ? { ...c, items } : c));
+  }
+  if (out.length > 0 && !out.some(isResignationCategory)) {
+    const resign: OnboardingChecklistCategory = {
+      id: uuidV4(),
+      title: RESIGNATION_TASK_LIST_TITLE,
+      items: RESIGNATION_TASK_LIST_ITEMS.map((label) => ({ id: uuidV4(), label, checked: false })),
+    };
+    const at = out.findIndex(isNotesCategory);
+    out = at < 0 ? [...out, resign] : [...out.slice(0, at + 1), resign, ...out.slice(at + 1)];
+  }
+  return out;
 }
 
 export function defaultOnboardingChecklist(): OnboardingChecklistCategory[] {
@@ -461,6 +483,11 @@ export function defaultOnboardingChecklist(): OnboardingChecklistCategory[] {
         label,
         checked: false,
       })),
+    },
+    {
+      id: uuidV4(),
+      title: RESIGNATION_TASK_LIST_TITLE,
+      items: RESIGNATION_TASK_LIST_ITEMS.map((label) => ({ id: uuidV4(), label, checked: false })),
     },
   ];
 }
@@ -672,6 +699,8 @@ export type Employee = {
    * the employment ends. Saving it also sets the Last Day to the termination date.
    */
   probationTermination?: { noticeDate: string; effectiveDate: string; generatedAt: string };
+  /** Reason of Termination, from the Termination of Probationary form (not a resignation reason). */
+  terminationReason?: string;
   /** Every lateral transfer, oldest first. The latest one is the current position/department. */
   lateralTransfers?: LateralTransfer[];
   immediateSupervisor?: string;

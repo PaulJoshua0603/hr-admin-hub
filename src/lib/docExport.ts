@@ -319,6 +319,12 @@ function countHighlightedBlocks(xml: string): number {
 }
 
 /** "9th of September 2026" style ordinal date. */
+/** "2026-12-04" (the Date Issued picked) → that local date; nothing picked → today. */
+function issuedOn(day?: string): Date {
+  if (!day) return new Date();
+  return new Date(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10));
+}
+
 function ordinalDateLong(date: Date): string {
   const day = date.getDate();
   const suffix =
@@ -355,7 +361,9 @@ async function uploadCOEFile(blob: Blob, employeeId: string | undefined, filenam
 export async function exportCOEWithPurposeDocx(
   employeeName: string,
   purpose: string,
-  employee?: Employee
+  employee?: Employee,
+  /** Date Issued, "yyyy-mm-dd": "Issued on 4th of December 2026 at Taguig City, Philippines." */
+  issuedDay?: string
 ) {
   const blob = await fetch("/templates/coe-with-purpose.docx").then((r) => r.blob());
   const JSZip = (await import("jszip")).default;
@@ -372,9 +380,7 @@ export async function exportCOEWithPurposeDocx(
   const pronoun = pronounFor(employee?.gender);
   const hiredDate = employee?.dateHired ? formatDate(employee.dateHired, "dd MMMM yyyy") : "";
   const compensation = employee?.totalMonthlyGrossCompensation || "0.00";
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const dateIssued = ordinalDateLong(tomorrow);
+  const dateIssued = ordinalDateLong(issuedOn(issuedDay));
 
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRun(purpose, { bold: true, upper: true }),
@@ -406,7 +412,7 @@ export async function exportCOEWithPurposeDocx(
   saveBlob(outBlob, filename);
 }
 
-export async function exportCOEResignedDocx(employeeName: string, employee?: Employee) {
+export async function exportCOEResignedDocx(employeeName: string, employee?: Employee, issuedDay?: string) {
   const blob = await fetch("/templates/coe-resigned.docx").then((r) => r.blob());
   const JSZip = (await import("jszip")).default;
   const zip = await JSZip.loadAsync(blob);
@@ -422,9 +428,7 @@ export async function exportCOEResignedDocx(employeeName: string, employee?: Emp
   const hiredDate = employee?.dateHired ? formatDate(employee.dateHired, "MMMM dd, yyyy") : "";
   const lastDate = employee?.lastDay ? formatDate(employee.lastDay, "MMMM dd, yyyy") : "";
   const duration = [hiredDate, lastDate].filter(Boolean).join(" to ");
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const dateIssued = ordinalDateLong(tomorrow);
+  const dateIssued = ordinalDateLong(issuedOn(issuedDay));
 
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRun(`${salutation} ${employeeName}`),
@@ -466,7 +470,7 @@ function buildRunSmall(text: string): string {
   )}</w:t></w:r>`;
 }
 
-export async function exportRegularizationWithIncreaseDocx(employee: Employee) {
+export async function exportRegularizationWithIncreaseDocx(employee: Employee, issuedDay?: string) {
   const blob = await fetch("/templates/regularization-with-increase.docx").then((r) => r.blob());
   const JSZip = (await import("jszip")).default;
   const zip = await JSZip.loadAsync(blob);
@@ -479,7 +483,8 @@ export async function exportRegularizationWithIncreaseDocx(employee: Employee) {
   }
   let xml = await file.async("text");
 
-  const dateIssued = formatDate(new Date().toISOString(), "MMMM d, yyyy");
+  const issued = issuedOn(issuedDay);
+  const dateIssued = issued.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   const regDate = employee.dateHired
     ? formatDate(addMonthsISOLocal(employee.dateHired, 6), "MMMM d, yyyy")
     : "";
@@ -513,7 +518,7 @@ export async function exportRegularizationWithIncreaseDocx(employee: Employee) {
   saveBlob(outBlob, `${filename}.docx`);
 }
 
-export async function exportRegularizationNoIncreaseDocx(employee: Employee) {
+export async function exportRegularizationNoIncreaseDocx(employee: Employee, issuedDay?: string) {
   const blob = await fetch("/templates/regularization-no-increase.docx").then((r) => r.blob());
   const JSZip = (await import("jszip")).default;
   const zip = await JSZip.loadAsync(blob);
@@ -526,7 +531,8 @@ export async function exportRegularizationNoIncreaseDocx(employee: Employee) {
   }
   let xml = await file.async("text");
 
-  const dateIssued = formatDate(new Date().toISOString(), "MMMM d, yyyy");
+  const issued = issuedOn(issuedDay);
+  const dateIssued = issued.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   const regDate = employee.dateHired
     ? formatDate(addMonthsISOLocal(employee.dateHired, 6), "MMMM d, yyyy")
     : "";

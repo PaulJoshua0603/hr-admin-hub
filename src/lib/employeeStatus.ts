@@ -114,12 +114,28 @@ export function sixthMonthNotRegularizedReason(e: Pick<Employee, "id">, notes: M
  * otherwise the 6th Month notes (the Not Regularized reason, else the status itself).
  */
 export function probationTerminationReason(e: Employee, notes: MilestoneNote[]): string {
-  const typed = (e.reasonForLeaving || "").trim();
-  if (typed && typed !== PROBATION_TERMINATION_REASON) return typed;
+  const typed = terminationReasonOf(e);
+  if (typed) return typed;
   const fromSixth = sixthMonthNotRegularizedReason(e, notes);
   if (fromSixth) return fromSixth;
-  const status = notes.find((m) => m.employeeId === e.id && m.milestoneType === "sixth")?.note || "";
-  return typed || status;
+  return notes.find((m) => m.employeeId === e.id && m.milestoneType === "sixth")?.note || "";
+}
+
+/** How someone left: terminated during probation, or resigned. */
+export const SEPARATION_TERMINATION = "Termination of Probationary";
+export function separationType(e: Employee): "Termination of Probationary" | "Resigned" {
+  return e.probationTermination ? SEPARATION_TERMINATION : "Resigned";
+}
+
+/**
+ * The Reason of Termination saved on the employee. Older records kept it in the
+ * resignation reason field, so that is read when it isn't the generic placeholder.
+ */
+export function terminationReasonOf(e: Employee): string {
+  const own = (e.terminationReason || "").trim();
+  if (own) return own;
+  const legacy = e.probationTermination ? (e.reasonForLeaving || "").trim() : "";
+  return legacy && legacy !== PROBATION_TERMINATION_REASON ? legacy : "";
 }
 
 /** The reason shown against a reliever whose engagement has run its course. */
@@ -192,6 +208,11 @@ export function separationReason(
   coeIndex: Map<string, string>,
   now: Date = new Date()
 ): string {
+  // Terminated during probation: not a resignation, so its own label and reason.
+  if (e.probationTermination) {
+    const reason = terminationReasonOf(e);
+    return reason ? `${SEPARATION_TERMINATION} – ${reason}` : SEPARATION_TERMINATION;
+  }
   if (e.reasonForLeaving?.trim()) return e.reasonForLeaving.trim();
   if (!e.lastDay && !coeIndex.get(nameKey(e.name)) && relieverContractEnded(e, now)) {
     return RELIEVER_CONTRACT_ENDED_REASON;
