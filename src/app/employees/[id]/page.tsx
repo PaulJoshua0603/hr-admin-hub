@@ -80,6 +80,8 @@ import {
   DEFAULT_WORK_LOCATION,
   type SalaryChange,
   type MilestoneNote,
+  regularizationFigures,
+  FIXED_ALLOWANCE_LINES,
 } from "@/types";
 
 const LAST_PAY_DAYS_AFTER_LAST_DAY = 35;
@@ -1716,6 +1718,19 @@ export default function EmployeeDetailPage({
                         >
                           Regularization No Increase
                         </Button>
+                        {regularizationFigures(employee) && (
+                          <p className="text-xs text-ink-muted sm:col-span-4">
+                            Regularization salary increase:{" "}
+                            <span className="font-semibold text-success">
+                              +₱{regularizationFigures(employee)!.increaseAmount}
+                            </span>{" "}
+                            · New Basic Salary{" "}
+                            <span className="font-semibold text-ink">₱{regularizationFigures(employee)!.newBasic}</span> · New
+                            Monthly Gross{" "}
+                            <span className="font-semibold text-ink">₱{regularizationFigures(employee)!.newGross}</span>{" "}
+                            — exactly what the W/Increase letter prints.
+                          </p>
+                        )}
                       </div>
                     )}
                   </li>
@@ -2448,6 +2463,8 @@ function RegularizationSalary({
   // Once applied, the record already holds the new figures, so recomputing from them would
   // compound the raise. The entry is the source of truth from then on.
   const raise = applied ? null : regularizationIncrease(employee);
+  // The very figures the W/Increase letter prints.
+  const figures = regularizationFigures(employee);
   const peso = (value?: string) => `₱${value || "0.00"}`;
 
   return (
@@ -2462,50 +2479,44 @@ function RegularizationSalary({
         </p>
       )}
 
-      {(raise || applied) && (
-        <div className="mt-3 overflow-x-auto rounded-md bg-background">
-          <table className="w-full min-w-[420px] text-sm">
-            <tbody className="divide-y divide-border">
-              <tr>
-                <td className="px-3 py-2 text-ink-muted">Contractual increase</td>
-                <td className="px-3 py-2 text-right font-medium text-ink">
-                  {applied?.increasePercent ?? raise?.percent}%
-                  {raise && (
-                    <span className="ml-2 font-normal text-ink-muted">
-                      (+₱{formatAmount(raise.increaseAmount)})
-                    </span>
-                  )}
+      {figures && (
+        <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-background px-3 py-2 text-sm">
+            <span className="text-ink-muted">Regularization increase</span>
+            <span className="font-semibold text-ink">
+              {figures.percent ? `${figures.percent}%` : "—"}
+              {figures.increaseAmount && (
+                <span className="ml-2 font-normal text-success">(+₱{figures.increaseAmount} on the basic salary)</span>
+              )}
+            </span>
+          </div>
+          <table className="w-full min-w-[520px] border-collapse text-sm">
+            <thead>
+              <tr className="bg-emerald-100 text-[11px] font-bold uppercase tracking-wider text-ink dark:bg-emerald-900/40">
+                <th className="border border-border px-3 py-2 text-center">Description</th>
+                <th className="w-1/4 border border-border px-3 py-2 text-center">Previous Salary</th>
+                <th className="w-1/4 border border-border px-3 py-2 text-center">New Salary</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="bg-emerald-50 dark:bg-emerald-900/20">
+                <td className="border border-border px-3 py-2 text-ink">Basic Salary</td>
+                <td className="border border-border px-3 py-2 text-right tabular-nums text-ink">{peso(figures.previousBasic)}</td>
+                <td className="border border-border px-3 py-2 text-right font-semibold tabular-nums text-ink">
+                  {peso(figures.newBasic)}
                 </td>
               </tr>
-              <tr>
-                <td className="px-3 py-2 text-ink-muted">Previous Basic Salary</td>
-                <td className="px-3 py-2 text-right text-ink">
-                  {peso(applied ? applied.previousBasicSalary : employee.basicSalary)}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-3 py-2 text-ink-muted">Previous Total Monthly Gross</td>
-                <td className="px-3 py-2 text-right text-ink">
-                  {peso(
-                    applied
-                      ? applied.previousTotalMonthlyGrossCompensation
-                      : employee.totalMonthlyGrossCompensation
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-3 py-2 text-ink-muted">New Basic Salary</td>
-                <td className="px-3 py-2 text-right font-semibold text-ink">
-                  {peso(applied ? applied.newBasicSalary : formatAmount(raise!.newBasic))}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-3 py-2 text-ink-muted">New Total Monthly Gross</td>
-                <td className="px-3 py-2 text-right font-semibold text-ink">
-                  {peso(
-                    applied ? applied.newTotalMonthlyGrossCompensation : formatAmount(raise!.newGross)
-                  )}
-                </td>
+              {FIXED_ALLOWANCE_LINES.map((line) => (
+                <tr key={line.label}>
+                  <td className="border border-border px-3 py-2 text-ink-muted">{line.label}</td>
+                  <td className="border border-border px-3 py-2 text-right tabular-nums text-ink-muted">₱{line.amount}</td>
+                  <td className="border border-border px-3 py-2 text-right tabular-nums text-ink-muted">₱{line.amount}</td>
+                </tr>
+              ))}
+              <tr className="bg-emerald-50 font-bold dark:bg-emerald-900/20">
+                <td className="border border-border px-3 py-2 text-ink">Total Monthly Gross Salary</td>
+                <td className="border border-border px-3 py-2 text-right tabular-nums text-ink">{peso(figures.previousGross)}</td>
+                <td className="border border-border px-3 py-2 text-right tabular-nums text-accent">{peso(figures.newGross)}</td>
               </tr>
             </tbody>
           </table>

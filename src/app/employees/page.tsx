@@ -1217,6 +1217,7 @@ async function exportEmployeeCounts(
     { header: "Last Name", width: 18 },
     { header: "Middle Name", width: 18 },
     { header: "First Name", width: 20 },
+    { header: "Position", width: 30 },
     { header: "Department", width: 20 },
     { header: "Immediate Supervisor", width: 24 },
   ];
@@ -1268,6 +1269,7 @@ async function exportEmployeeCounts(
         // ALL CAPS in the export only; the record keeps its own casing.
         filingName(e).toUpperCase(),
         ...nameColumns(e),
+        e.position || "",
         e.department || "",
         e.immediateSupervisor || "",
         e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "",
@@ -1352,6 +1354,7 @@ async function exportEmployeeCounts(
         e.companyIdNumber || "",
         filingName(e),
         ...nameColumns(e),
+        e.position || "",
         e.department || "",
         e.immediateSupervisor || "",
         e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "",
@@ -1392,6 +1395,7 @@ async function exportEmployeeCounts(
       e.companyIdNumber || "",
       filingName(e),
       ...nameColumns(e),
+      e.position || "",
       e.department || "",
       e.immediateSupervisor || "",
       e.dateHired ? formatDate(e.dateHired, "MMMM d, yyyy") : "",

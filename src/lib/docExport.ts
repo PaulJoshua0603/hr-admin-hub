@@ -8,8 +8,7 @@ import {
   emptyMedicalExamChecklist,
   type PreEmploymentChecklistKey,
   type MedicalExamChecklistKey,
-  formatAmount,
-  regularizationIncrease,
+  regularizationFigures,
 } from "@/types";
 import { formatDate } from "./dates";
 import { properCase } from "./textCase";
@@ -489,14 +488,20 @@ export async function exportRegularizationWithIncreaseDocx(employee: Employee, i
     ? formatDate(addMonthsISOLocal(employee.dateHired, 6), "MMMM d, yyyy")
     : "";
 
-  // The letter announces the raise, so it carries the figures the raise produces — not the
-  // ones still on the record. With no increase percentage on file there is nothing to work
-  // from and the current figures stand, which is what the no-increase letter says anyway.
-  const raise = regularizationIncrease(employee);
-  const newBasic = raise ? formatAmount(raise.newBasic) : employee.basicSalary || "0.00";
-  const newGross = raise
-    ? formatAmount(raise.newGross)
-    : employee.totalMonthlyGrossCompensation || "0.00";
+  // Exactly the figures the employee page shows (applied raise or worked out from the %),
+  // so the letter and the system always agree. With no increase on file the current
+  // salary stands on both sides.
+  const figures = regularizationFigures(employee) ?? {
+    percent: "",
+    increaseAmount: "",
+    previousBasic: employee.basicSalary || "0.00",
+    previousGross: employee.totalMonthlyGrossCompensation || "0.00",
+    newBasic: employee.basicSalary || "0.00",
+    newGross: employee.totalMonthlyGrossCompensation || "0.00",
+    applied: false,
+  };
+  const newBasic = figures.newBasic;
+  const newGross = figures.newGross;
 
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRunSmall(dateIssued),

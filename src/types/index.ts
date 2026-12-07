@@ -600,6 +600,59 @@ export function regularizationIncrease(e: {
   };
 }
 
+/** The four fixed allowances, shown on both sides of the regularization letter. */
+export const FIXED_ALLOWANCE_LINES: { label: string; amount: string }[] = [
+  { label: "Rice Subsidy", amount: "2,500.00" },
+  { label: "Uniform & Clothing Allowance", amount: "666.67" },
+  { label: "Medical Cash Allowance for Dependents", amount: "333.33" },
+  { label: "Laundry Allowance", amount: "400.00" },
+];
+
+/**
+ * The regularization figures exactly as the employee page shows them, so the W/Increase
+ * letter can never disagree with the screen. Once the raise has been applied, the saved
+ * salary-history entry is used (recomputing from the raised salary would add it twice);
+ * before that, the figures are worked out from the Increase % and the current salary.
+ * Only the basic salary moves: the allowances stay at their fixed ₱3,900.00, so the new
+ * gross is always the new basic plus 3,900.
+ */
+export function regularizationFigures(e: Employee): {
+  percent: string;
+  increaseAmount: string;
+  previousBasic: string;
+  previousGross: string;
+  newBasic: string;
+  newGross: string;
+  applied: boolean;
+} | null {
+  const applied = (e.salaryHistory || []).find((h) => h.reason === REGULARIZATION_RAISE_REASON);
+  if (applied) {
+    const prev = parseAmount(applied.previousTotalMonthlyGrossCompensation);
+    const next = parseAmount(applied.newTotalMonthlyGrossCompensation);
+    return {
+      percent: applied.increasePercent || "",
+      increaseAmount: prev !== null && next !== null ? formatAmount(next - prev) : "",
+      previousBasic: applied.previousBasicSalary || "",
+      previousGross: applied.previousTotalMonthlyGrossCompensation || "",
+      newBasic: applied.newBasicSalary || "",
+      newGross: applied.newTotalMonthlyGrossCompensation || "",
+      applied: true,
+    };
+  }
+  const raise = regularizationIncrease(e);
+  if (!raise) return null;
+  const previousBasic = parseAmount(e.basicSalary);
+  return {
+    percent: String(raise.percent),
+    increaseAmount: formatAmount(raise.increaseAmount),
+    previousBasic: previousBasic !== null ? formatAmount(previousBasic) : formatAmount(Math.max(0, raise.currentGross - FIXED_MONTHLY_ALLOWANCES)),
+    previousGross: formatAmount(raise.currentGross),
+    newBasic: formatAmount(raise.newBasic),
+    newGross: formatAmount(raise.newBasic + FIXED_MONTHLY_ALLOWANCES),
+    applied: false,
+  };
+}
+
 /** The office address offered as the ready-made choice on a reliever contract. */
 export const DEFAULT_WORK_LOCATION =
   "15F Four/Neo 4th Avenue corner 30th and 31st Streets, Bonifacio Global City, Taguig City";
