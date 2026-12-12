@@ -19,7 +19,18 @@ function positionFor(e: Employee): string {
   return e.position || "";
 }
 
-export async function buildGroceryPackageDocx(groups: GrocerySheet[], asOf: string): Promise<Blob> {
+/** The two signing documents built from the same team tables. */
+export type AttendanceDocKind = "grocery" | "yearEnd";
+export const ATTENDANCE_DOC_TITLES: Record<AttendanceDocKind, { heading: string; file: string }> = {
+  grocery: { heading: "GROCERY PACKAGE — ACKNOWLEDGEMENT OF RECEIPT", file: "Grocery" },
+  yearEnd: { heading: "ATTENDANCE — YEAR-END CELEBRATION", file: "Attendance for Year-End Celebration" },
+};
+
+export async function buildGroceryPackageDocx(
+  groups: GrocerySheet[],
+  asOf: string,
+  kind: AttendanceDocKind = "grocery"
+): Promise<Blob> {
   const {
     Document,
     Packer,
@@ -141,7 +152,7 @@ export async function buildGroceryPackageDocx(groups: GrocerySheet[], asOf: stri
               new Paragraph({
                 alignment: AlignmentType.CENTER,
                 children: [
-                  run("GROCERY PACKAGE — ACKNOWLEDGEMENT OF RECEIPT", { bold: true, size: 20, color: "0A2E2A" }),
+                  run(ATTENDANCE_DOC_TITLES[kind].heading, { bold: true, size: 20, color: "0A2E2A" }),
                   run(`     As of ${asOf}`, { size: 16, color: "6B7280", italic: true }),
                 ],
               }),

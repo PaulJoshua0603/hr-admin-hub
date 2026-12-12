@@ -11,6 +11,7 @@ import type { ER2ReportRow, COERequest, COECategory } from "@/types";
 import { ReportExportSection } from "./ExportSection";
 import { SixthMonthReport } from "./SixthMonthReport";
 import { ER2FormSection } from "./ER2FormSection";
+import { COEPurposeYearReport } from "./COEPurposeYearReport";
 
 export default function ReportsPage() {
   return (
@@ -23,6 +24,7 @@ export default function ReportsPage() {
         <ER2Table />
         <ER2FormSection />
         <COEReportSection />
+        <COEPurposeYearReport />
         <SixthMonthReport />
         <ReportExportSection />
         

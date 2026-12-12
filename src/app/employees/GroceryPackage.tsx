@@ -186,8 +186,8 @@ export default function GroceryPackage({
     pickClient(ALL);
   }
 
-  /** One landscape Word document, every team's signing table, about three pages. */
-  async function handleExport() {
+  /** One landscape Word document, every team's signing table: Grocery or Year-End Attendance. */
+  async function handleExport(kind: "grocery" | "yearEnd") {
     if (filtered.length === 0) {
       notify("No employees to export for this filter.", "warn");
       return;
@@ -195,17 +195,18 @@ export default function GroceryPackage({
     setExporting(true);
     try {
       const today = format(new Date(), "MMMM d, yyyy");
-      const { buildGroceryPackageDocx } = await import("@/lib/groceryDocx");
-      const blob = await buildGroceryPackageDocx(grocerySheets(filtered), today);
+      const { buildGroceryPackageDocx, ATTENDANCE_DOC_TITLES } = await import("@/lib/groceryDocx");
+      const blob = await buildGroceryPackageDocx(grocerySheets(filtered), today, kind);
+      const label = ATTENDANCE_DOC_TITLES[kind].file;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Grocery Package - ${today}.docx`;
+      a.download = `${label} - ${today}.docx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      notify(`Exported Grocery Package (${filtered.length} employees)`, "created");
+      notify(`Exported ${label} (${filtered.length} employees)`, "created");
     } catch (err) {
       notify(`Could not export: ${err instanceof Error ? err.message : "Unknown error"}`, "warn");
     } finally {
@@ -267,14 +268,24 @@ export default function GroceryPackage({
           placeholder="Search name, ID, position"
           className="w-64"
         />
-        <Button
-          onClick={handleExport}
-          disabled={exporting}
-          className="ml-auto"
-          title="One landscape Word document, grouped by team, for employees to sign"
-        >
-          {exporting ? "Exporting…" : "Export to DOCX"}
-        </Button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-ink-muted">Export to DOCX:</span>
+          <Button
+            onClick={() => handleExport("grocery")}
+            disabled={exporting}
+            title="Grocery Package — landscape signing sheet grouped by team"
+          >
+            Grocery
+          </Button>
+          <Button
+            onClick={() => handleExport("yearEnd")}
+            disabled={exporting}
+            title="Attendance sheet for the Year-End Celebration, grouped by team"
+          >
+            Attendance for Year-End Celebration
+          </Button>
+          {exporting && <span className="text-xs text-ink-muted">Exporting…</span>}
+        </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-ink-muted">

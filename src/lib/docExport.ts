@@ -9,6 +9,7 @@ import {
   type PreEmploymentChecklistKey,
   type MedicalExamChecklistKey,
   regularizationFigures,
+  FIXED_ALLOWANCE_LINES,
 } from "@/types";
 import { formatDate } from "./dates";
 import { properCase } from "./textCase";
@@ -384,7 +385,7 @@ export async function exportCOEWithPurposeDocx(
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRun(purpose, { bold: true, upper: true }),
     buildRun(`${salutation} ${employeeName}`),
-    buildRun(toTitleCasePosition(employee?.position || "")),
+    buildRun(properCase(employee?.position || "")),
     buildRun(pronoun),
     buildRun(hiredDate),
     buildRun(compensation),
@@ -431,7 +432,7 @@ export async function exportCOEResignedDocx(employeeName: string, employee?: Emp
 
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRun(`${salutation} ${employeeName}`),
-    buildRun(toTitleCasePosition(employee?.position || "")),
+    buildRun(properCase(employee?.position || "")),
     buildRun(duration),
     buildRun(dateIssued),
   ]);
@@ -454,19 +455,57 @@ function firstNameOf(fullName: string): string {
   return givenNames.join(" ") || fullName;
 }
 
-function toTitleCasePosition(text: string): string {
-  if (!text) return text;
-  return text
-    .toLowerCase()
-    .split(/(\s+|\/|-)/)
-    .map((w) => (/^[a-z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : w))
-    .join("");
-}
-
 function buildRunSmall(text: string): string {
   return `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(
     text
   )}</w:t></w:r>`;
+}
+
+/**
+ * Regularization W/Increase salary table (HR's "New Version"): Description | Previous
+ * Compensation | New Compensation, amounts right-aligned, Basic Salary and Total rows in
+ * the letterhead's mint green. Every cell carries its own borders so none go missing.
+ */
+function compensationComparisonTable(f: NonNullable<ReturnType<typeof regularizationFigures>>): string {
+  const BORDER = "808080";
+  const HEADER_FILL = "C9EEDC";
+  const HIGHLIGHT_FILL = "E3F6EC";
+  const edge = (side: string) => `<w:${side} w:val="single" w:sz="6" w:space="0" w:color="${BORDER}"/>`;
+  const cellEdges = ["top", "left", "bottom", "right"].map(edge).join("");
+  const tableEdges = ["top", "left", "bottom", "right", "insideH", "insideV"].map(edge).join("");
+  const run = (text: string, bold = false) =>
+    `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${bold ? "<w:b/><w:bCs/>" : ""}<w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t xml:space="preserve">${escapeXml(text)}</w:t></w:r>`;
+  const WIDTHS = [2500, 1250, 1250];
+  const cell = (text: string, col: number, o: { fill?: string; bold?: boolean; align?: string } = {}) =>
+    `<w:tc><w:tcPr><w:tcW w:w="${WIDTHS[col]}" w:type="pct"/><w:tcBorders>${cellEdges}</w:tcBorders>${
+      o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : ""
+    }<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="50" w:after="50"/><w:jc w:val="${o.align || "left"}"/></w:pPr>${run(
+      text,
+      o.bold
+    )}</w:p></w:tc>`;
+  const row = (label: string, before: string, after: string, o: { fill?: string; bold?: boolean } = {}) =>
+    `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(label, 0, o)}${cell(`₱${before}`, 1, { ...o, align: "right" })}${cell(`₱${after}`, 2, {
+      ...o,
+      align: "right",
+    })}</w:tr>`;
+  const head = { fill: HEADER_FILL, bold: true, align: "center" };
+  return [
+    `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/><w:tblBorders>${tableEdges}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0000"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="2340"/><w:gridCol w:w="2340"/></w:tblGrid>`,
+    `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${cell("DESCRIPTION", 0, head)}${cell("PREVIOUS COMPENSATION", 1, head)}${cell("NEW COMPENSATION", 2, head)}</w:tr>`,
+    row("Basic Salary", f.previousBasic, f.newBasic, { fill: HIGHLIGHT_FILL }),
+    ...FIXED_ALLOWANCE_LINES.map((a) => row(a.label, a.amount, a.amount)),
+    row("Total Monthly Gross Salary", f.previousGross, f.newGross, { fill: HIGHLIGHT_FILL, bold: true }),
+    "</w:tbl>",
+  ].join("");
+}
+
+/** Swaps the template table that contains `marker` for `table`. */
+function replaceTableContaining(xml: string, marker: string, table: string): string {
+  for (let i = xml.indexOf("<w:tbl>"); i >= 0; i = xml.indexOf("<w:tbl>", i + 1)) {
+    const end = xml.indexOf("</w:tbl>", i) + "</w:tbl>".length;
+    if (xml.slice(i, end).includes(marker)) return xml.slice(0, i) + table + xml.slice(end);
+  }
+  return xml;
 }
 
 export async function exportRegularizationWithIncreaseDocx(employee: Employee, issuedDay?: string) {
@@ -506,7 +545,7 @@ export async function exportRegularizationWithIncreaseDocx(employee: Employee, i
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRunSmall(dateIssued),
     buildRunSmall(employee.name),
-    buildRunSmall(toTitleCasePosition(employee.position || "")),
+    buildRunSmall(properCase(employee.position || "")),
     buildRunSmall(firstNameOf(employee.name)),
     buildRunSmall(regDate),
     buildRunSmall(newBasic),
@@ -514,6 +553,7 @@ export async function exportRegularizationWithIncreaseDocx(employee: Employee, i
     buildRunSmall(employee.name),
   ]);
 
+  xml = replaceTableContaining(xml, "Rice Subsidy", compensationComparisonTable(figures));
   zip.file(docPath, withPesoFont(xml));
   await applyLetterheadToDocx(zip);
   const outBlob = await zip.generateAsync({
@@ -545,7 +585,7 @@ export async function exportRegularizationNoIncreaseDocx(employee: Employee, iss
   xml = replaceHighlightedBlocksSequential(xml, [
     buildRunSmall(dateIssued),
     buildRunSmall(employee.name),
-    buildRunSmall(toTitleCasePosition(employee.position || "")),
+    buildRunSmall(properCase(employee.position || "")),
     buildRunSmall(firstNameOf(employee.name)),
     buildRunSmall(regDate),
     buildRunSmall(employee.name),

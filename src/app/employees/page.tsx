@@ -1662,6 +1662,54 @@ const MILESTONE_MONTHS: Record<MilestoneType, number> = {
 
 const SIMONDS_PAMPANGA = "Team Simonds Pampanga";
 
+/**
+ * 6th Month's Concern, kept compact in the table: two lines and "Show more · Edit";
+ * clicking opens the full note to read or edit (saved when the box loses focus).
+ */
+function ConcernCell({ value, onSave }: { value: string; onSave: (value: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (open) {
+    return (
+      <div className="w-[340px]">
+        <Textarea
+          autoFocus
+          rows={4}
+          placeholder="Notes from the discussion with the employee"
+          defaultValue={value}
+          onBlur={(e) => onSave(e.target.value)}
+          className="field-sizing-content max-h-64 min-h-24 resize-none overflow-y-auto text-sm"
+        />
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="mt-1 text-[11px] font-semibold text-accent hover:underline"
+        >
+          Collapse ▲
+        </button>
+      </div>
+    );
+  }
+  return value ? (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      title="Click to read or edit the full concern"
+      className="block w-[280px] rounded-lg border border-border bg-surface px-3 py-2 text-left transition-colors hover:border-accent/60"
+    >
+      <span className="line-clamp-2 text-xs leading-relaxed text-ink">{value}</span>
+      <span className="mt-1 block text-[11px] font-semibold text-accent">Show more · Edit ▼</span>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={() => setOpen(true)}
+      className="rounded-lg border border-dashed border-border px-3 py-1.5 text-xs text-ink-muted transition-colors hover:border-accent hover:text-accent"
+    >
+      + Add concern
+    </button>
+  );
+}
+
 /** Employment anniversaries: exported like the screenshot reference, "November 2026 – 1 Year". */
 const ANNIVERSARIES: MilestoneType[] = ["oneYear", "twoYears", "threeYears"];
 type TimeframePreset = "week" | "month" | "year" | "custom";
@@ -2576,8 +2624,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                   : c.length < 16
                     ? 22
                     : c.length + 6,
-          // Concerns can run to a few sentences, so they wrap inside the cell.
-          ...(c === "6th Month's Concern" ? { style: { alignment: { wrapText: true, vertical: "top" as const } } } : {}),
+
         }));
 
         const titleRow = ws.addRow([sheetTitle(monthLabel)]);
@@ -2635,6 +2682,40 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
             });
           }
         });
+
+        // 6th Month: every column sized to its content, long notes wrapped, cells aligned
+        // and boxed, header kept in view — so the sheet reads cleanly without adjusting.
+        if (isSixth) {
+          const first = headerRow.number;
+          const last = ws.rowCount;
+          const WRAP = new Set(["Notes", "Not Regularized Reason", "6th Month's Concern"]);
+          const CENTER = new Set(["No.", "Salary Status", "Percentage", "6th Month Date"]);
+          const RIGHT = new Set(["Previous Gross Salary", "New Gross"]);
+          const thin = { style: "thin" as const, color: { argb: "FFBFBFBF" } };
+          columns.forEach((name, i) => {
+            let longest = name.length;
+            for (let r = first + 1; r <= last; r++) longest = Math.max(longest, String(ws.getCell(r, i + 1).value ?? "").length);
+            ws.getColumn(i + 1).width = WRAP.has(name)
+              ? Math.min(name === "6th Month's Concern" ? 70 : 42, Math.max(18, longest + 2))
+              : Math.min(48, Math.max(name === "No." ? 6 : 12, longest + 3));
+          });
+          headerRow.height = 30;
+          for (let r = first; r <= last; r++) {
+            columns.forEach((name, i) => {
+              const cell = ws.getCell(r, i + 1);
+              cell.border = { top: thin, left: thin, bottom: thin, right: thin };
+              cell.alignment =
+                r === first
+                  ? { horizontal: "center", vertical: "middle", wrapText: true }
+                  : {
+                      horizontal: CENTER.has(name) ? "center" : RIGHT.has(name) ? "right" : "left",
+                      vertical: "middle",
+                      wrapText: WRAP.has(name),
+                    };
+            });
+          }
+          ws.views = [{ state: "frozen", ySplit: first }];
+        }
         ws.addRow([]);
         const totalRow = ws.addRow([`Total: ${sheetRows.length}`]);
         totalRow.getCell(1).font = { bold: true };
@@ -2876,7 +2957,7 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                     showGrocery ? "bg-surface text-accent shadow-sm" : "text-ink-muted hover:text-ink"
                   }`}
                 >
-                  Grocery Package
+                  Attendance
                 </button>
                 <button
                   onClick={() => {
@@ -3103,14 +3184,14 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                 </div>
               ) : (
                 <div className="mt-2 overflow-x-auto rounded-lg border border-border">
-                  <table className="w-full min-w-[820px] text-left text-sm">
+                  <table className="w-full min-w-[820px] text-left text-sm [&_td]:py-3 [&_td]:align-middle [&_th]:py-3 [&_th]:align-middle [&_tbody_tr:hover]:bg-background/60">
                     <thead>
                       <tr className="bg-background text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                         <th className="min-w-[170px] px-3 py-2.5">Employee Name</th>
-                        <th className="px-3 py-2">Position</th>
-                        <th className="px-3 py-2">Department</th>
-                        {isMilestoneView && <th className="px-3 py-2">Team</th>}
-                        <th className="px-3 py-2">Immediate Supervisor</th>
+                        <th className="min-w-[190px] px-3 py-2">Position</th>
+                        <th className="min-w-[140px] px-3 py-2">Department</th>
+                        {isMilestoneView && <th className="min-w-[190px] px-3 py-2">Team</th>}
+                        <th className="min-w-[160px] px-3 py-2">Immediate Supervisor</th>
                         {isRelieverView ? (
                           <>
                             <th className="px-3 py-2">Hire/Onboarding Date</th>
@@ -3345,14 +3426,10 @@ function AdvancedFilterView({ employees }: { employees: Employee[] }) {
                           )}
                           {milestoneType === "sixth" && isMilestoneView && (
                             <td className="px-3 py-2">
-                              {/* Saved when the box loses focus; edit any time to update it. */}
-                              <Textarea
+                              <ConcernCell
                                 key={`concern-${r.id}-${concernFor(r.id)}`}
-                                rows={2}
-                                placeholder="Notes from the discussion with the employee"
-                                defaultValue={concernFor(r.id)}
-                                onBlur={(e) => setConcernFor(r.id, e.target.value)}
-                                className="field-sizing-content min-h-16 w-[280px] resize-none text-sm"
+                                value={concernFor(r.id)}
+                                onSave={(v) => setConcernFor(r.id, v)}
                               />
                             </td>
                           )}
