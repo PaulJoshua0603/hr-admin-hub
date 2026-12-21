@@ -17,6 +17,7 @@ import {
   LogoutIcon,
   ReportsIcon,
   OrgChartIcon,
+  SssIcon,
   BackupIcon,
 } from "@/components/icons";
 
@@ -105,6 +106,7 @@ const NAV = [
   { href: "/employees", label: "Employees", icon: EmployeesIcon },
   { href: "/reports", label: "Reports", icon: ReportsIcon },
   { href: "/org-chart", label: "Org Chart", icon: OrgChartIcon },
+  { href: "/sss-benefits", label: "SSS Benefits", icon: SssIcon },
   { href: "/backup", label: "Backup", icon: BackupIcon },
 ];
 

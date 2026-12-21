@@ -26,6 +26,8 @@ import {
 } from "@/lib/groceryPackage";
 import { sixthMonthRows } from "./SixthMonthReport";
 import type { COERequest, Employee, ER2Form, MilestoneNote } from "@/types";
+import { formatAmount } from "@/types";
+import { SSS_LOGS_KEY, type SssBenefitLog } from "@/lib/sss/compute";
 
 type Report = { key: string; title: string; sheet: string; columns: { header: string; width: number }[]; rows: string[][] };
 
@@ -44,6 +46,7 @@ export function ReportExportSection() {
   const { items: er2Forms } = useSupabaseStore<ER2Form>("hr_er2_forms", []);
   const { items: savedClients } = useSupabaseStore<TeamClient>(TEAM_CLIENTS_KEY, []);
   const { items: milestoneNotes } = useSupabaseStore<MilestoneNote>("hr_milestone_notes", []);
+  const { items: sssLogs } = useSupabaseStore<SssBenefitLog>(SSS_LOGS_KEY, []);
   const { notify } = useNotifications();
 
   const [startDate, setStartDate] = useState(monthRange.start);
@@ -144,6 +147,39 @@ export function ReportExportSection() {
         transferTeam(e, t.newDepartment, t.newTeam),
       ]);
 
+    // SSS Benefits saved with "Save to Reports": listed when the days they cover overlap
+    // the selected dates (sickness: from the date of sickness for the days approved;
+    // maternity: 105 days from the expected delivery date).
+    const amount = (n?: number | null) => (n === null || n === undefined ? "" : `₱${formatAmount(n)}`);
+    const covered = sssLogs
+      .filter((l) => l.coverageStart <= endDate && l.coverageEnd >= startDate)
+      .sort((a, b) => a.coverageStart.localeCompare(b.coverageStart));
+    const coverage = (l: SssBenefitLog) => `${day(l.coverageStart)} – ${day(l.coverageEnd)}`;
+    const sssSickness = covered
+      .filter((l) => l.type === "sickness")
+      .map((l) => [
+        l.name,
+        l.position,
+        l.department,
+        day(l.dateOfSickness),
+        String(l.daysApproved ?? ""),
+        coverage(l),
+        amount(l.dailyAllowance),
+        amount(l.sicknessAllowance),
+      ]);
+    const sssMaternity = covered
+      .filter((l) => l.type === "maternity")
+      .map((l) => [
+        l.name,
+        l.position,
+        l.department,
+        day(l.deliveryDate),
+        l.semester || "",
+        coverage(l),
+        amount(l.maternityBenefit),
+        amount(l.salaryDifferential),
+      ]);
+
     return [
       {
         key: "er2",
@@ -222,8 +258,40 @@ export function ReportExportSection() {
         ],
         rows: lateral,
       },
+      {
+        key: "sssSickness",
+        title: "SSS Sickness Benefits",
+        sheet: "SSS Sickness",
+        columns: [
+          { header: "Employee Name", width: 30 },
+          { header: "Position", width: 28 },
+          { header: "Department", width: 22 },
+          { header: "Date of Sickness", width: 20 },
+          { header: "Days Approved", width: 14 },
+          { header: "Date Coverage", width: 40 },
+          { header: "Daily Sickness Allowance", width: 22 },
+          { header: "Sickness Allowance", width: 20 },
+        ],
+        rows: sssSickness,
+      },
+      {
+        key: "sssMaternity",
+        title: "SSS Maternity Benefits",
+        sheet: "SSS Maternity",
+        columns: [
+          { header: "Employee Name", width: 30 },
+          { header: "Position", width: 28 },
+          { header: "Department", width: 22 },
+          { header: "Expected Delivery Date", width: 22 },
+          { header: "Semester of Contingency", width: 24 },
+          { header: "Date Coverage (105 days)", width: 40 },
+          { header: "Maternity Benefit", width: 20 },
+          { header: "Salary Differential", width: 20 },
+        ],
+        rows: sssMaternity,
+      },
     ];
-  }, [coeRequests, employees, er2Forms, savedClients, milestoneNotes, startDate, endDate]);
+  }, [coeRequests, employees, er2Forms, savedClients, milestoneNotes, sssLogs, startDate, endDate]);
 
   function coverageLabel(): string {
     const s = new Date(`${startDate}T00:00:00`);
