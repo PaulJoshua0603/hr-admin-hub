@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
+import { BrandLogo } from "@/components/BrandLogo";
 import ThemeToggle from "@/components/ThemeToggle";
 
 export function AuthShell({
@@ -28,11 +28,8 @@ export function AuthShell({
       <div className="relative z-10 grid w-full max-w-5xl overflow-hidden rounded-2xl border border-black/5 bg-white shadow-[0_30px_80px_-30px_rgba(14,94,86,0.35)] md:grid-cols-[1fr_1.05fr] dark:border-white/5 dark:bg-surface">
         {/* Form side */}
         <div className="animate-rise-in flex flex-col justify-center px-8 py-10 sm:px-12">
-          <div className="mb-8 flex items-center gap-2">
-            <span className="relative h-8 w-8 shrink-0 overflow-hidden rounded-full">
-              <Image src="/logo.png" alt="HR Admin Hub" fill sizes="32px" className="object-cover" />
-            </span>
-            <span className="font-display text-lg text-ink">HR Admin Hub</span>
+          <div className="mb-9">
+            <BrandLogo />
           </div>
 
           <div className="mb-7 flex gap-1 rounded-lg bg-background p-1">
